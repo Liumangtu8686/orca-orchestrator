@@ -1,7 +1,9 @@
 import { useAppStoreFields } from '@/store/use-app-store-keys'
 import { withShortcutHint } from '@/lib/keyboard/with-shortcut-hint'
-import { PanelsTopLeft } from 'lucide-react'
+import { PanelsTopLeft, Settings as SettingsIcon } from 'lucide-react'
 import React, { useEffect, useState } from 'react'
+import { appStoreActions } from '@/store/actions'
+import { useWorkflowOrchestratorStore } from '@/features/workflow-orchestrator/store/orchestrator-store'
 import { lazyWithPreload } from '@/app-shell/startup/lazy-with-retry'
 import { RecoverableRenderErrorBoundary } from '@/components/error-boundaries/RecoverableRenderErrorBoundary'
 import { useLatestHandler } from '@/lib/use-latest-handler'
@@ -84,6 +86,7 @@ export function StatusBarSurface({
 }: StatusBarProps): React.JSX.Element | null {
   const t = useTranslate()
   const controller = useStatusBarController(floatingTerminalOpen)
+  const orchestratorOpen = useWorkflowOrchestratorStore((s) => s.consoleOpen)
   // Mounted from the first open on, so the menu keeps its close animation and focus return.
   const [menuMounted, setMenuMounted] = useState(false)
   // Each right-click retries a menu whose load failed.
@@ -149,7 +152,7 @@ export function StatusBarSurface({
           {showResourceUsage ? <ResourceUsageStatusSegment.WithFallback fallback={null} /> : null}
           {showPorts ? <PortsStatusSegment.WithFallback fallback={null} /> : null}
           {showSsh ? <RemoteHostStatus /> : null}
-          {showFloatingTerminalToggle && (
+          {!orchestratorOpen && showFloatingTerminalToggle && (
             <FloatingTerminalIconContextMenu currentLocation="status-bar" className="relative">
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -192,6 +195,17 @@ export function StatusBarSurface({
       {/* Why outside the scrolling strip: cleanup progress, resume and updates must stay in view at any width. */}
       <WorkspaceCleanupStatusChip />
       <StatusBarAttentionPill />
+      {orchestratorOpen ? (
+        <button
+          type="button"
+          onClick={() => appStoreActions.openSettingsPage()}
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#A1A1AA] transition-colors hover:bg-[#232327] hover:text-[#F4F4F5]"
+          aria-label="打开 Orca 设置"
+        >
+          <SettingsIcon className="size-3" aria-hidden />
+          <span>设置</span>
+        </button>
+      ) : null}
 
       {menuMounted ? (
         <RecoverableRenderErrorBoundary

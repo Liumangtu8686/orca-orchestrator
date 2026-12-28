@@ -34,6 +34,7 @@ import {
 } from '@/lib/workspace/ownership/window-ownership-client'
 import { useMoveBackAction, useMoveBackDestinationLabel } from './window-move-back-action'
 import { appStoreActions } from '@/store/actions'
+import { OrchestratorToggleButton } from '@/features/workflow-orchestrator/components/OrchestratorToggleButton'
 
 type TitlebarControlRole = 'menu' | 'toggle' | 'back' | 'forward'
 type TitlebarControls = Record<TitlebarControlRole, HTMLButtonElement | null>
@@ -236,6 +237,7 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
         {hasCustomTitleBar && showLogo && (
           <img src={logo} alt="" aria-hidden className="titlebar-logo" />
         )}
+        {!isSecondaryWindow && <OrchestratorToggleButton />}
         {showSidebar && !hasCustomTitleBar && showAppName && !isSecondaryWindow && (
           <ContextMenu onOpenChange={setAppNameMenuOpen}>
             <ContextMenuTrigger asChild>

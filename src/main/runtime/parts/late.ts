@@ -15,6 +15,7 @@ type NeverLate =
   | 'overview'
   | 'hostMoves'
   | 'ending'
+  | 'workflow'
 
 /** Every part that an earlier one calls back into. */
 export type LateParts = {

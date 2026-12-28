@@ -15,6 +15,7 @@ import process from 'node:process'
 import * as esbuild from 'esbuild'
 import { resolveOxcCliInvocation } from '../../tool-invocation/oxc-cli-invocation.mjs'
 import { sourceImportPath } from '../../workspace/source-imports/source-import-path.mjs'
+import { writeCatalogShards } from './rpc-catalog-shards.mjs'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..', '..')
 const SHARED_DIR = path.join(REPO_ROOT, 'src', 'shared')
@@ -53,6 +54,11 @@ function indexableModules() {
       .map((name) => path.join(CONTRACT_DIR, name))
   )
   modules.delete(OUTPUT_PATH)
+  for (const file of modules) {
+    if (/rpc-params-catalog-part-\d+\.generated\.ts$/.test(file)) {
+      modules.delete(file)
+    }
+  }
   for (const file of globSync('**/*.ts', { cwd: RPC_DIR })) {
     if (!isProductionModule(file)) {
       continue
@@ -327,8 +333,15 @@ async function main() {
   const check = process.argv.includes('--check')
   const registry = await loadRegistryAndSchemas(indexableModules())
   assertCallersDecidedOnce(registry)
-  writeOrCheck(OUTPUT_PATH, renderParamsCatalog(registry), check)
-  writeOrCheck(CALLERS_OUTPUT_PATH, renderDeclaredCallers(registry), check)
+  writeCatalogShards({
+    registry,
+    outputPath: OUTPUT_PATH,
+    callersOutputPath: CALLERS_OUTPUT_PATH,
+    renderParams: renderParamsCatalog,
+    renderCallers: renderDeclaredCallers,
+    writeOrCheck,
+    check
+  })
 }
 
 await main()

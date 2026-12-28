@@ -42,6 +42,7 @@ import type { WorkspaceOverviewPart } from '../workspaces/process-listing/worksp
 import type { HostMovesPart } from '../hosts/host-moves-part'
 import type { SidebarInputsPart } from '../sidebar-inputs/sidebar-inputs-part'
 import type { WorkspaceCreationsPart } from '../workspaces/creation/workspace-creations-part'
+import type { WorkflowOrchestratorPart } from '../workflow/workflow-orchestrator-part'
 import type { PtyOutputIngestionPart } from '../terminal/output/pty-output-ingestion-part'
 import type { PtyPruningPart } from '../terminal/lifecycle/pty-pruning-part'
 import type { PtyEndingPart } from '../terminal/lifecycle/pty-ending-part'
@@ -150,6 +151,8 @@ export type RuntimeParts = {
   readonly sidebar: SidebarInputsPart
   /** Creates worktrees and folder workspaces, with their first terminals. */
   readonly workspaceCreation: WorkspaceCreationsPart
+  /** Local multi-model DAG workflow orchestrator and node sandboxes. */
+  readonly workflow: WorkflowOrchestratorPart
 
   // sequences
   /** Takes each chunk of terminal output through every step, in order. */

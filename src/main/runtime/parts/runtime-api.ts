@@ -40,6 +40,7 @@ import { WORKSPACE_OVERVIEW_API } from '../workspaces/process-listing/workspace-
 import { HOST_MOVES_API } from '../hosts/host-moves-contract'
 import { SIDEBAR_INPUTS_API } from '../sidebar-inputs/sidebar-inputs-contract'
 import { WORKSPACE_CREATIONS_API } from '../workspaces/creation/workspace-creations-contract'
+import { WORKFLOW_ORCHESTRATOR_API } from '../workflow/workflow-orchestrator-contract'
 import { PTY_OUTPUT_INGESTION_API } from '../terminal/output/pty-output-ingestion-contract'
 import { PTY_REGISTRY_API } from '../terminal/lifecycle/pty-registry-contract'
 import { PTY_EXITS_API } from '../terminal/lifecycle/pty-exits-contract'
@@ -90,6 +91,7 @@ export const RUNTIME_API = {
   hostMoves: HOST_MOVES_API,
   sidebar: SIDEBAR_INPUTS_API,
   workspaceCreation: WORKSPACE_CREATIONS_API,
+  workflow: WORKFLOW_ORCHESTRATOR_API,
   ingestion: PTY_OUTPUT_INGESTION_API,
   registry: PTY_REGISTRY_API,
   exits: PTY_EXITS_API,

@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noImplicitAny": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "types": ["node"],
+    "paths": {
+      "@/*": ["./src/renderer/src/*"],
+      "@renderer/*": ["./src/renderer/src/*"]
+    }
+  },
+  "include": [
+    "src/types/**/*",
+    "src/renderer/src/env.d.ts",
+    "src/shared/workflow/**/*.ts",
+    "src/shared/rpc-contract/workflow/**/*.ts",
+    "src/renderer/src/features/workflow-orchestrator/**/*.ts",
+    "src/renderer/src/features/workflow-orchestrator/**/*.tsx"
+  ],
+  "exclude": [
+    "src/renderer/src/features/workflow-orchestrator/**/__tests__/**"
+  ]
+}

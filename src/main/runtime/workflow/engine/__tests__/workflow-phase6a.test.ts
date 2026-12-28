@@ -1,0 +1,507 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, expect, it } from 'vitest'
+import type {
+  BlueprintNode,
+  WorkflowBlueprintDefinition
+} from '#shared/workflow/workflow-phase6a-types'
+import type { WorkflowMutationResult } from '#shared/workflow/workflow-types'
+import { BlueprintDefinitionSchema } from '#shared/workflow/workflow-blueprint-validation'
+import { normalizeWorkflowSessionSpec } from '#shared/workflow/workflow-validation'
+import { CliAdapterRegistry } from '../../adapters/cli-adapter-registry'
+import type { CliAdapterRunRequest } from '../../adapters/cli-adapter-types'
+import { WorkflowDb } from '../../db/workflow-db'
+import { WORKFLOW_SCHEMA_SQL } from '../../db/workflow-db-schema'
+import { NodeSandboxManager } from '../../sandbox/node-sandbox-manager'
+import { WorkflowControlService } from '../workflow-control-service'
+import { WorkflowEngine } from '../workflow-engine'
+
+const cleanups: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).toReversed()) {
+    await cleanup()
+  }
+})
+
+function data<T>(result: WorkflowMutationResult<T>): T {
+  if (!result.ok) {
+    throw new Error(`${result.code}: ${result.message}`)
+  }
+  return result.data
+}
+async function directory() {
+  const parent = join(process.cwd(), 'out', 'phase6a-tests')
+  await mkdir(parent, { recursive: true })
+  const root = await mkdtemp(join(parent, 'run-'))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  return root
+}
+async function harness(
+  script: (req: CliAdapterRunRequest) => string = () => 'console.log("implementation complete")'
+) {
+  const root = await directory()
+  const db = new WorkflowDb(join(root, 'workflow.sqlite'))
+  const sandbox = new NodeSandboxManager({
+    db,
+    worktreeRoot: join(root, 'wt'),
+    runDataRoot: join(root, 'runs')
+  })
+  const adapters = new CliAdapterRegistry()
+  const requests: CliAdapterRunRequest[] = []
+  adapters.registerCustomAdapter('phase6a_ai', {
+    supportsReadonly: true,
+    supportsStructuredStream: false,
+    buildCommand(req) {
+      requests.push(req)
+      return { command: process.execPath, args: ['-e', script(req)] }
+    }
+  })
+  const engine = new WorkflowEngine(db, sandbox, adapters)
+  const control = new WorkflowControlService(engine)
+  cleanups.push(async () => {
+    for (const run of db.listRuns()) {
+      await control.cancelRun({ runId: run.runId, idempotencyKey: 'cleanup-phase6a' })
+    }
+    for (const run of db.listRuns()) {
+      await engine.waitForNodeLaunches(run.runId)
+    }
+    db.close()
+  })
+  return { root, db, adapters, engine, control, requests }
+}
+const ai = (nodeId = 'implement', readonly = false): BlueprintNode => ({
+  nodeId,
+  title: nodeId,
+  nodeKind: 'ai',
+  cliId: 'custom',
+  customCommandRef: 'phase6a_ai',
+  model: 'test',
+  effort: 'high',
+  readonly,
+  prompt: `${nodeId}: {{input.goal}}\nprevious: {{prev.summary}}\nreason: {{reject.reason}}`
+})
+const gate = (): BlueprintNode => ({
+  nodeId: 'approve_gate',
+  title: 'Approve',
+  nodeKind: 'human_gate',
+  rejectPolicy: { targetNodeId: 'implement', maxLoops: 2 }
+})
+function definition(nodes: BlueprintNode[] = [gate()]): WorkflowBlueprintDefinition {
+  return {
+    groupId: 'group_development',
+    name: 'Phase6a example',
+    description: '',
+    sortOrder: 0,
+    inputs: [
+      { key: 'goal', label: 'Goal', kind: 'textarea', required: true },
+      { key: 'directory', label: 'Directory', kind: 'directory', required: false }
+    ],
+    stages: [
+      { stageId: 'stage_implementation', title: 'Implement', nodes: [ai()] },
+      { stageId: 'stage_review', title: 'Review', nodes }
+    ]
+  }
+}
+async function waitFor(
+  control: WorkflowControlService,
+  runId: string,
+  predicate: (snapshot: NonNullable<ReturnType<WorkflowControlService['readSnapshot']>>) => boolean
+) {
+  const deadline = Date.now() + 15000
+  while (Date.now() < deadline) {
+    const snapshot = control.readSnapshot(runId)!
+    if (predicate(snapshot)) {
+      return snapshot
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error(`State did not settle: ${JSON.stringify(control.readSnapshot(runId))}`)
+}
+async function start(control: WorkflowControlService, def = definition(), repoPath?: string) {
+  const { blueprint } = data(control.blueprints.createBlueprint(def))
+  const params = {
+    blueprintId: blueprint.blueprintId,
+    inputs: { goal: 'Goal value' },
+    repoPath,
+    idempotencyKey: `start-${blueprint.blueprintId}`
+  }
+  const result = data(await control.blueprints.runBlueprint(params))
+  return { runId: result.snapshot.run.runId, blueprint, params }
+}
+
+it('migrates a populated old SQLite database without losing runs and seeds once after deletion', async () => {
+  const root = await directory()
+  const path = join(root, 'old.sqlite')
+  const old = new DatabaseSync(path)
+  old.exec(WORKFLOW_SCHEMA_SQL)
+  const spec = normalizeWorkflowSessionSpec({
+    sessionId: 'sess_legacy123',
+    title: 'Legacy autonomous',
+    mode: 'single_chat',
+    nodes: [{ nodeId: 'legacy_chat', title: 'chat', cliId: 'shell', prompt: 'echo legacy' }]
+  })
+  old
+    .prepare(`INSERT INTO workflow_runs (run_id, session_id, title, mode, repo_path, base_ref, base_commit_sha, concurrency_limit, state, spec_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, '', '', '', 1, 'Completed', ?, '2026-01-01', '2026-01-01')`)
+    .run(spec.runId, spec.sessionId, spec.title, spec.mode, JSON.stringify(spec))
+  old.close()
+  const db = new WorkflowDb(path)
+  expect(db.getRun(spec.runId)).toMatchObject({
+    title: 'Legacy autonomous',
+    blueprintId: null,
+    pinned: false
+  })
+  expect(db.blueprints.listGroups().map((group) => group.name)).toEqual([
+    '研发与审计',
+    '内容与脚本'
+  ])
+  expect(db.blueprints.listBlueprints()).toHaveLength(3)
+  for (const blueprint of db.blueprints.listBlueprints()) {
+    expect(
+      BlueprintDefinitionSchema.safeParse({
+        groupId: blueprint.groupId,
+        name: blueprint.name,
+        description: blueprint.description,
+        sortOrder: blueprint.sortOrder,
+        inputs: blueprint.inputs,
+        stages: blueprint.stages
+      }).success
+    ).toBe(true)
+  }
+  db.rawDb().exec('DELETE FROM workflow_blueprints; DELETE FROM workflow_blueprint_groups;')
+  db.close()
+  const reopened = new WorkflowDb(path)
+  expect(reopened.listRuns()).toHaveLength(1)
+  expect(reopened.blueprints.listBlueprints()).toHaveLength(0)
+  reopened.close()
+})
+
+it('rejects invalid reverse edges, required directories and stale node updates', async () => {
+  const { control } = await harness()
+  const def = definition()
+  const { blueprint } = data(control.blueprints.createBlueprint(def))
+  expect(
+    control.blueprints.createBlueprint({
+      ...def,
+      inputs: [{ key: 'repo', label: 'repo', kind: 'directory', required: true }]
+    }).ok
+  ).toBe(false)
+  expect(
+    control.blueprints.updateBlueprint({
+      blueprintId: blueprint.blueprintId,
+      expectedRevision: 1,
+      node: { ...gate(), rejectPolicy: { targetNodeId: 'approve_gate', maxLoops: 2 } }
+    }).ok
+  ).toBe(false)
+  const updated = data(
+    control.blueprints.updateBlueprint({
+      blueprintId: blueprint.blueprintId,
+      expectedRevision: 1,
+      node: { ...gate(), rejectPolicy: { targetNodeId: 'implement', maxLoops: 1 } }
+    })
+  )
+  expect(updated.blueprint.revision).toBe(2)
+  expect(
+    control.blueprints.updateBlueprint({
+      blueprintId: blueprint.blueprintId,
+      expectedRevision: 1,
+      node: gate()
+    })
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' })
+  expect(control.blueprints.deleteGroup(def.groupId).ok).toBe(false)
+})
+
+it('runs with no repo, pauses at a zero-token human gate and makes decisions idempotent', async () => {
+  const { control } = await harness()
+  const { runId, params } = await start(control)
+  const snapshot = await waitFor(control, runId, (snap) =>
+    snap.nodes.some((node) => node.status === 'WaitingApproval')
+  )
+  expect(snapshot.run.repoPath).toBeNull()
+  expect(snapshot.run.spec.nodes[0].workspacePolicy).toBe('ephemeral_dir')
+  expect(snapshot.nodes.find((node) => node.nodeId === 'approve_gate')?.usage).toMatchObject({
+    inputTokens: 0,
+    outputTokens: 0
+  })
+  expect(data(await control.blueprints.runBlueprint(params)).snapshot.run.runId).toBe(runId)
+  const decision = {
+    runId,
+    nodeId: 'approve_gate',
+    decision: 'approve' as const,
+    comment: 'Accepted',
+    idempotencyKey: 'gate-approved'
+  }
+  expect((await control.blueprints.decideGate(decision)).ok).toBe(true)
+  expect((await control.blueprints.decideGate(decision)).ok).toBe(true)
+  await waitFor(control, runId, (snap) => snap.run.state === 'Completed')
+  expect(
+    (await control.readNodeDetail({ runId, nodeId: 'approve_gate' }))?.manifest?.summary
+  ).toContain('Accepted')
+  expect(control.readSnapshot(runId)?.blueprintState?.gateDecisions).toHaveLength(1)
+  expect(await control.blueprints.decideGate({ ...decision, comment: 'Changed' })).toMatchObject({
+    ok: false,
+    code: 'IDEMPOTENCY_CONFLICT'
+  })
+})
+
+it('supports non-Git folders, readonly permission transmission, and optional directory inputs', async () => {
+  const { control, root, requests } = await harness()
+  const source = join(root, 'folder with spaces')
+  await mkdir(source)
+  await writeFile(join(source, '.git'), 'gitdir: ./missing-git-dir')
+  await writeFile(join(source, 'example.txt'), 'source')
+  const def = definition()
+  def.stages[0].nodes = [ai('implement', true)]
+  const { runId } = await start(control, def, source)
+  await waitFor(control, runId, (snap) =>
+    snap.nodes.some((node) => node.status === 'WaitingApproval')
+  )
+  expect(control.readSnapshot(runId)?.run.spec.nodes[0].workspacePolicy).toBe('none')
+  expect(requests[0].readonlyDirs).toContain(source)
+  expect(requests[0].mcpPolicy).toBe('disabled')
+  expect(await readFile(join(source, 'example.txt'), 'utf8')).toBe('source')
+})
+
+it('runs same-stage nodes concurrently and joins all before the next gate', async () => {
+  const { control, requests } = await harness(
+    (req) =>
+      `setTimeout(()=>console.log(${JSON.stringify(req.promptText.includes('review_a') ? 'A' : 'B')}), 150)`
+  )
+  const def = definition([ai('review_a', true), ai('review_b', true)])
+  def.stages.push({ stageId: 'stage_gate', title: 'Gate', nodes: [gate()] })
+  const { runId } = await start(control, def)
+  await waitFor(
+    control,
+    runId,
+    (snap) => snap.nodes.filter((node) => node.status === 'Running').length === 2
+  )
+  expect(
+    control.readSnapshot(runId)?.nodes.find((node) => node.nodeId === 'approve_gate')?.status
+  ).toBe('Idle')
+  await waitFor(control, runId, (snap) =>
+    snap.nodes.some((node) => node.nodeId === 'approve_gate' && node.status === 'WaitingApproval')
+  )
+  expect(requests).toHaveLength(3)
+  expect(control.readSnapshot(runId)?.nodes.filter((node) => node.status === 'Done')).toHaveLength(
+    3
+  )
+})
+
+it('reworks after a nonzero shell exit, persists outputs and injects the rejection reason', async () => {
+  const { control, requests } = await harness()
+  const check: BlueprintNode = {
+    nodeId: 'shell_check',
+    title: 'Check',
+    nodeKind: 'shell',
+    command:
+      'node -e "console.log(\'shell-reason\');process.exit(Number(process.env.ORCA_WF_ATTEMPT_SEQ) === 1 ? 1 : 0)"',
+    rejectPolicy: { targetNodeId: 'implement', maxLoops: 2 }
+  }
+  const def = definition([check])
+  const { runId } = await start(control, def)
+  const done = await waitFor(control, runId, (snap) => snap.run.state === 'Completed')
+  expect(done.blueprintState?.rejectHistory).toMatchObject([
+    { loopIndex: 1, triggeredBy: 'shell', toNodeId: 'implement' }
+  ])
+  expect(requests[1].promptText).toContain('shell-reason')
+  const detail = await control.readNodeDetail({ runId, nodeId: 'shell_check' })
+  expect(detail?.blueprintAttempts).toHaveLength(2)
+  expect(detail?.blueprintAttempts?.[0].summary).toContain('shell-reason')
+  expect(detail?.node.usage).toMatchObject({ inputTokens: 0, outputTokens: 0 })
+})
+
+it('only explicit AI REJECT triggers rework and records AI review history', async () => {
+  let reviews = 0
+  const { control, requests } = await harness((req) => {
+    if (!req.promptText.includes('review_ai:')) {
+      return 'console.log("implemented")'
+    }
+    return `console.log(${JSON.stringify(++reviews === 1 ? 'VERDICT: REJECT: fix parser boundary' : 'Example REJECT word is not a verdict.\nVERDICT: PASS')})`
+  })
+  const review = {
+    ...ai('review_ai', true),
+    rejectPolicy: { targetNodeId: 'implement', maxLoops: 2 }
+  }
+  const { runId } = await start(control, definition([review]))
+  const done = await waitFor(control, runId, (snap) => snap.run.state === 'Completed')
+  expect(done.blueprintState?.rejectHistory).toMatchObject([
+    { reason: 'fix parser boundary', triggeredBy: 'ai_review' }
+  ])
+  expect(
+    requests.filter((req) => req.promptText.includes('# Task (Node: implement,'))[1].promptText
+  ).toContain('fix parser boundary')
+})
+
+it('supports human rejection and freezes at the loop limit until explicitly approved', async () => {
+  const { control } = await harness()
+  const limitedGate = { ...gate(), rejectPolicy: { targetNodeId: 'implement', maxLoops: 1 } }
+  const { runId } = await start(control, definition([limitedGate]))
+  await waitFor(control, runId, (snap) =>
+    snap.nodes.some((node) => node.status === 'WaitingApproval')
+  )
+  data(
+    await control.blueprints.decideGate({
+      runId,
+      nodeId: 'approve_gate',
+      decision: 'reject',
+      comment: 'redo requested',
+      idempotencyKey: 'reject-first'
+    })
+  )
+  await waitFor(control, runId, (snap) =>
+    snap.nodes.some(
+      (node) =>
+        node.nodeId === 'approve_gate' && node.status === 'WaitingApproval' && node.attemptSeq === 2
+    )
+  )
+  data(
+    await control.blueprints.decideGate({
+      runId,
+      nodeId: 'approve_gate',
+      decision: 'reject',
+      comment: 'still rejected',
+      idempotencyKey: 'reject-again'
+    })
+  )
+  expect(control.readSnapshot(runId)?.blueprintState?.circuitBreaker?.reason).toContain(
+    'Reject limit'
+  )
+  expect(
+    await control.blueprints.decideGate({
+      runId,
+      nodeId: 'approve_gate',
+      decision: 'reject',
+      comment: 'again',
+      idempotencyKey: 'reject-over-limit'
+    })
+  ).toMatchObject({ ok: false, code: 'INVALID_STATE_TRANSITION' })
+  data(
+    await control.blueprints.decideGate({
+      runId,
+      nodeId: 'approve_gate',
+      decision: 'approve',
+      idempotencyKey: 'approve-breaker'
+    })
+  )
+  const done = await waitFor(control, runId, (snap) => snap.run.state === 'Completed')
+  expect(done.blueprintState?.rejectHistory).toHaveLength(1)
+  expect(done.blueprintState?.circuitBreaker).toBeNull()
+})
+
+it('opens a circuit breaker after repeated shell failures, and preserves history after blueprint deletion', async () => {
+  const { control } = await harness()
+  const { runId, blueprint } = await start(
+    control,
+    definition([
+      {
+        nodeId: 'shell_check',
+        title: 'Check',
+        nodeKind: 'shell',
+        command: 'node -e "console.log(\'failure\');process.exit(1)"',
+        rejectPolicy: { targetNodeId: 'implement', maxLoops: 1 }
+      }
+    ])
+  )
+  const broken = await waitFor(control, runId, (snap) =>
+    Boolean(snap.blueprintState?.circuitBreaker)
+  )
+  expect(broken.nodes.find((node) => node.nodeId === 'shell_check')?.status).toBe('WaitingApproval')
+  expect(broken.nodes.find((node) => node.nodeId === 'implement')?.attemptSeq).toBe(2)
+  data(control.blueprints.deleteBlueprint(blueprint.blueprintId))
+  expect(control.readSnapshot(runId)?.blueprintState?.blueprint.name).toBe(blueprint.name)
+  data(
+    await control.blueprints.decideGate({
+      runId,
+      nodeId: 'shell_check',
+      decision: 'approve',
+      idempotencyKey: 'force-check-pass'
+    })
+  )
+  await waitFor(control, runId, (snap) => snap.run.state === 'Completed')
+})
+
+it('pins solo chats, filters blueprint ownership and retains legacy list calls', async () => {
+  const { control } = await harness()
+  const solo = data(
+    await control.createRun({
+      sessionId: 'sess_solo1234',
+      title: 'Solo conversation',
+      mode: 'single_chat',
+      nodes: [{ nodeId: 'chat_node', title: 'Chat', cliId: 'shell', prompt: 'echo hello' }]
+    })
+  ).snapshot.run.runId
+  const { runId, blueprint } = await start(control)
+  data(control.blueprints.setPinned({ runId: solo, pinned: true }))
+  expect(control.listRuns().total).toBe(2)
+  expect(control.listRuns().runs[0]).toMatchObject({ runId: solo, pinned: true, blueprintId: null })
+  expect(control.listRuns({ scope: 'solo_chat' }).runs.map((run) => run.runId)).toEqual([solo])
+  expect(
+    control
+      .listRuns({ scope: 'blueprint', blueprintId: blueprint.blueprintId })
+      .runs.map((run) => run.runId)
+  ).toEqual([runId])
+  expect(control.listRuns({ scope: 'all', search: 'SOLO' }).total).toBe(1)
+  data(control.blueprints.setPinned({ runId: solo, pinned: false }))
+  expect(control.listRuns({ scope: 'solo_chat' }).runs[0].pinned).toBe(false)
+})
+
+it('terminates a running sibling before rework and discards its late completion', async () => {
+  let reviews = 0
+  const { control, engine } = await harness((req) => {
+    if (req.promptText.includes('slow_review:') && ++reviews === 1) {
+      return 'console.log("started");setTimeout(()=>console.log("late old result"),60000)'
+    }
+    return 'console.log("current result")'
+  })
+  const { runId } = await start(control, definition([ai('slow_review', true), gate()]))
+  await waitFor(
+    control,
+    runId,
+    (snap) =>
+      snap.nodes.some((node) => node.status === 'WaitingApproval') &&
+      Boolean(engine.getActiveExecution(runId, 'slow_review'))
+  )
+  const old = engine.getActiveExecution(runId, 'slow_review')!
+  data(
+    await control.blueprints.decideGate({
+      runId,
+      nodeId: 'approve_gate',
+      decision: 'reject',
+      comment: 'Rebuild safely',
+      idempotencyKey: 'reject-with-sibling'
+    })
+  )
+  expect((await old.handle.done).cancelled).toBe(true)
+  expect(engine.getActiveExecution(runId, 'slow_review')?.executionId).not.toBe(old.executionId)
+  await waitFor(control, runId, (snap) =>
+    snap.nodes.some(
+      (node) => node.nodeId === 'slow_review' && node.status === 'Done' && node.attemptSeq === 2
+    )
+  )
+  const detail = await control.readNodeDetail({ runId, nodeId: 'slow_review' })
+  expect(detail?.blueprintAttempts?.map((attempt) => attempt.summary)).toEqual(['current result'])
+  expect(detail?.node.attemptSeq).toBe(2)
+})
+
+it('routes AI execution failure through the same bounded review policy', async () => {
+  let reviews = 0
+  const { control } = await harness((req) => {
+    if (req.promptText.includes('review_ai:') && ++reviews === 1) {
+      return 'console.error("review execution failed");process.exit(3)'
+    }
+    return 'console.log("VERDICT: PASS")'
+  })
+  const review = {
+    ...ai('review_ai', true),
+    rejectPolicy: { targetNodeId: 'implement', maxLoops: 1 }
+  }
+  const { runId } = await start(control, definition([review]))
+  const done = await waitFor(control, runId, (snap) => snap.run.state === 'Completed')
+  expect(done.blueprintState?.rejectHistory).toMatchObject([
+    { triggeredBy: 'ai_review', loopIndex: 1 }
+  ])
+  expect(
+    done.blueprintState?.attempts.filter((attempt) => attempt.nodeId === 'review_ai')
+  ).toHaveLength(2)
+})

@@ -8,8 +8,10 @@ import {
   resolveTitleBarOverlaySurface,
   syncTitleBarOverlayColors
 } from './sync-title-bar-overlay-colors'
+import { getUIZoomFactor } from './ui-zoom'
 import type { AppChromeLayout } from './use-app-chrome-layout'
 import type { WindowControlsOverlayState } from './use-window-controls-overlay'
+import { useWorkflowOrchestratorStore } from '@/features/workflow-orchestrator/store/orchestrator-store'
 
 const ROOT_THEME_ATTRIBUTES = [
   'class',
@@ -80,16 +82,32 @@ export function TitleBarOverlaySync({
   )
   const topRightGroupId = tabStripKey ? tabStripKey.slice(0, tabStripKey.lastIndexOf(':')) : null
   const leftSidebarTint = layout.leftSidebarStyle?.['--worktree-sidebar']
+  const orchestratorOpen = useWorkflowOrchestratorStore((s) => s.consoleOpen)
+  const orchestratorTakeover = orchestratorOpen && layout.activeView !== 'settings'
 
   useEffect(observeTitleBarDialogs, [])
 
   useEffect(() => {
+    if (orchestratorTakeover) {
+      window.api?.ui?.syncWindowChrome?.(getUIZoomFactor(), {
+        color: '#0A0A0B',
+        symbolColor: '#F4F4F5'
+      })
+      return
+    }
     syncTitleBarOverlayColors({ surface, topRightGroupId })
-  }, [surface, topRightGroupId, tabStripKey, leftSidebarTint])
+  }, [orchestratorTakeover, surface, topRightGroupId, tabStripKey, leftSidebarTint])
 
   useEffect(() => {
     // Re-sync when root theme, plugin palette, terminal pane surface, or window backdrop attributes change.
     const observer = new MutationObserver(() => {
+      if (orchestratorTakeover) {
+        window.api?.ui?.syncWindowChrome?.(getUIZoomFactor(), {
+          color: '#0A0A0B',
+          symbolColor: '#F4F4F5'
+        })
+        return
+      }
       syncTitleBarOverlayColors()
     })
     observer.observe(document.documentElement, {
@@ -97,7 +115,7 @@ export function TitleBarOverlaySync({
       attributeFilter: ROOT_THEME_ATTRIBUTES
     })
     return () => observer.disconnect()
-  }, [])
+  }, [orchestratorTakeover])
 
   return null
 }

@@ -11,6 +11,7 @@ import { WorkspaceOverviewPart } from '../workspaces/process-listing/workspace-o
 import { HostMovesPart } from '../hosts/host-moves-part'
 import { SidebarInputsPart } from '../sidebar-inputs/sidebar-inputs-part'
 import { WorkspaceCreationsPart } from '../workspaces/creation/workspace-creations-part'
+import { WorkflowOrchestratorPart } from '../workflow/workflow-orchestrator-part'
 import type { LateParts } from './late'
 import type { GroundParts } from './ground-parts'
 import type { TerminalParts } from './terminal-parts'
@@ -251,6 +252,7 @@ export function createWorkParts(
     workspaces,
     sidebar
   })
+  const workflow = new WorkflowOrchestratorPart({ host })
   return {
     stops,
     commands,
@@ -264,6 +266,7 @@ export function createWorkParts(
     overview,
     hostMoves,
     sidebar,
-    workspaceCreation
+    workspaceCreation,
+    workflow
   }
 }

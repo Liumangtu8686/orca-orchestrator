@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "1.1.0",
+  "verifiedAt": "2026-12-26T15:40:26Z",
+  "platform": "win32",
+  "profiles": {
+    "codex": {
+      "id": "codex",
+      "executable": "D:\\CodexHome\\packages\\standalone\\current\\bin\\codex.EXE",
+      "version": "0.177.4",
+      "verified": true,
+      "nonInteractive": true,
+      "streamingJson": true,
+      "readonlySupported": true,
+      "interruptVerified": true,
+      "resumeCommand": "codex exec resume <session_id>",
+      "evidence": {
+        "exec": {
+          "exitCode": 0,
+          "timedOut": false,
+          "latencyMs": 40809,
+          "stdoutLines": 4,
+          "jsonLineCount": 4,
+          "stdoutSample": "{\"type\":\"thread.started\",\"thread_id\":\"01a2b301-724b-7630-9802-28651cb6cec5\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"PONG\",\"phase\":\"final_answer\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":13857,\"cached_input_tokens\":10496,\"cache_write_input_tokens\":0,\"output_tokens\":6,\"reasoning_output_tokens\":0}}",
+          "stderrSample": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_revi"
+        },
+        "interrupt": {
+          "exitedBeforeInterrupt": false,
+          "terminatedCleanly": true,
+          "exitCode": 1,
+          "elapsedMs": 1441
+        },
+        "versionExit": 0
+      }
+    },
+    "agy": {
+      "id": "agy",
+      "executable": "C:\\Users\\YMXD\\AppData\\Local\\agy\\bin\\agy.EXE",
+      "version": "1.5.4",
+      "verified": true,
+      "nonInteractive": false,
+      "streamingJson": false,
+      "readonlySupported": true,
+      "interruptVerified": true,
+      "authBlocked": true,
+      "verifiedFlags": {
+        "nonInteractive": "--output-format stream-json --mode <plan|accept-edits|auto> --print=<prompt>",
+        "readonlyFlag": "--mode plan",
+        "resumeFlag": "--conversation <id>"
+      },
+      "evidence": {
+        "exec": {
+          "exitCode": 1,
+          "timedOut": true,
+          "latencyMs": 6160,
+          "stdoutLines": 0,
+          "jsonLineCount": 0,
+          "stdoutSample": "",
+          "stderrSample": "Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com&code_challenge=kvGUKsGYrU4Cs63WQkb9Xa5pIZkktWcipW1ty8c5q8Y&code_challenge_method=S256&prompt=co"
+        },
+        "versionExit": 0
+      }
+    },
+    "kiro": {
+      "id": "kiro",
+      "executable": "D:\\Kiro-Cli\\kiro-cli.EXE",
+      "version": "3.2.1",
+      "verified": true,
+      "nonInteractive": false,
+      "streamingJson": false,
+      "readonlySupported": false,
+      "interruptVerified": true,
+      "resumeCommand": "kiro-cli chat --resume-id <session_id>",
+      "evidence": {
+        "exec": {
+          "exitCode": 1,
+          "timedOut": true,
+          "latencyMs": 30121,
+          "stdoutLines": 1,
+          "jsonLineCount": 1,
+          "stdoutSample": "{\"type\":\"runStarted\",\"data\":{\"payloadSchema\":\"acp\",\"acpProtocolVersion\":1,\"engine\":\"v2\"}}",
+          "stderrSample": ""
+        },
+        "interrupt": {
+          "exitedBeforeInterrupt": false,
+          "terminatedCleanly": true,
+          "exitCode": 1,
+          "elapsedMs": 1321
+        },
+        "versionExit": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,183 @@
+/* Phase 3.5 Neutral Graphite Dark Design Tokens (Zero Blue Cast) */
+:root[data-orchestrator-takeover='true'] {
+  --orch-canvas: #0a0a0b;
+  --orch-sidebar: #0f0f11;
+  --orch-surface: #141416;
+  --orch-control: #1c1c1f;
+  --orch-hover: #232327;
+  --orch-border: rgba(255, 255, 255, 0.08);
+  --orch-border-strong: rgba(255, 255, 255, 0.14);
+  --orch-highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --orch-text-title: #f4f4f5;
+  --orch-text-body: #d4d4d8;
+  --orch-text-muted: #71717a;
+  --orch-cta-bg: #ffffff;
+  --orch-cta-fg: #09090b;
+  --orch-vital-running: #38bdf8;
+  --orch-vital-done: #10b981;
+  --orch-vital-warn: #f59e0b;
+  --orch-vital-error: #ef4444;
+
+  /* Align preserved Orca native StatusBar and native popovers to neutral graphite black */
+  --shell-frame: #0f0f11;
+  --shell-frame-tint: #0f0f11;
+  --background: #0a0a0b;
+  --foreground: #f4f4f5;
+  --card: #141416;
+  --card-foreground: #f4f4f5;
+  --popover: #141416;
+  --popover-foreground: #f4f4f5;
+  --secondary: #1c1c1f;
+  --secondary-foreground: #d4d4d8;
+  --muted: #1c1c1f;
+  --muted-foreground: #71717a;
+  --accent: #232327;
+  --accent-foreground: #f4f4f5;
+  --border: rgba(255, 255, 255, 0.08);
+  --chat-code-surface: #141416;
+  --chat-code-border: rgba(255, 255, 255, 0.08);
+  --chat-code-foreground: #d4d4d8;
+  --chat-inline-code-surface: #1c1c1f;
+  --chat-inline-code-border-color: rgba(255, 255, 255, 0.08);
+  --chat-foreground: #d4d4d8;
+  --chat-foreground-strong: #f4f4f5;
+  --chat-foreground-faint: #71717a;
+}
+
+:root[data-orchestrator-takeover='true'] [data-orca-status-bar] {
+  height: 28px;
+  min-height: 28px;
+  background-color: #0f0f11;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: #a1a1aa;
+}
+
+.orca-orch-root {
+  background-color: #0a0a0b;
+  color: #d4d4d8;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.orca-orch-elevated {
+  background-color: #141416;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.orca-orch-card {
+  background-color: #141416;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 6px 20px rgba(0, 0, 0, 0.34);
+}
+
+.orca-orch-spotlight {
+  background-color: rgba(20, 20, 22, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 28px 80px rgba(0, 0, 0, 0.72);
+}
+
+.orca-orch-cta {
+  background-color: #ffffff;
+  color: #09090b;
+  font-weight: 600;
+  transition:
+    opacity 0.15s ease,
+    transform 0.12s ease;
+}
+.orca-orch-cta:hover:not(:disabled) {
+  background-color: #f4f4f5;
+}
+.orca-orch-cta:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.orca-orch-vital-running {
+  background-color: #38bdf8;
+  box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.6);
+  animation: orca-orch-pulse-running 1.8s infinite;
+}
+
+.orca-orch-vital-warn {
+  background-color: #f59e0b;
+  box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55);
+  animation: orca-orch-pulse-warn 2.1s infinite;
+}
+
+@keyframes orca-orch-pulse-running {
+  0% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(56, 189, 248, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
+  }
+}
+
+@keyframes orca-orch-pulse-warn {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(245, 158, 11, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+
+/* Frameless document markdown typography aligned to graphite palette */
+.orca-orch-markdown {
+  color: #d4d4d8;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.orca-orch-markdown pre {
+  background-color: #141416 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 10px;
+}
+.orca-orch-markdown code:not(pre code) {
+  background-color: #1c1c1f;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 5px;
+  padding: 0.1em 0.35em;
+  color: #f4f4f5;
+  font-size: 0.9em;
+}
+
+.orca-blueprint-dot-grid {
+  background-color: #0a0a0b;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+@keyframes orca-feedback-dash-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.orca-feedback-bus-active {
+  animation: orca-feedback-dash-flow 1.1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orca-feedback-bus-active {
+    animation: none;
+  }
+}

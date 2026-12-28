@@ -115,7 +115,10 @@ const SERVICE_GROUPS = [
         'orchestration.workerDockSubscribe'
       ]
     }
-  )
+  ),
+  group(['workflow.'], async () => (await import('./workflow/workflow-methods')).WORKFLOW_METHODS, {
+    streamingNames: ['workflow.events.subscribe']
+  })
 ] as const satisfies readonly LazyRpcMethodGroup[]
 
 const SESSION_GROUPS = [

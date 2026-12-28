@@ -49,6 +49,7 @@ import { useLocalAgentCliUpdateCheck } from '../components/agent-cli-update/use-
 import * as surfaceSettings from './root-surfaces/app-root-surface-settings'
 import type { FloatingWorkspacePanelState } from '../components/floating-terminal/workspace/use-floating-workspace-panel'
 import type { OnboardingGate } from './startup/use-onboarding-and-feature-tips'
+import { useWorkflowOrchestratorStore } from '@/features/workflow-orchestrator/store/orchestrator-store'
 
 import {
   AddProjectFromFolderDialog,
@@ -101,6 +102,7 @@ export const AppRootSurfaces = memo(function AppRootSurfaces({
   const petEnabled = useAppStore(surfaceSettings.selectAppRootSurfacePetEnabled)
   const telemetryOptedIn = useAppStore(surfaceSettings.selectAppRootSurfaceTelemetryOptedIn)
   const statusBarVisible = useAppStoreKey('statusBarVisible')
+  const orchestratorOpen = useWorkflowOrchestratorStore((s) => s.consoleOpen)
   const supportsStatusBar = useWindowSupportsStatusBar()
   const persistedUIReady = useAppStoreKey('persistedUIReady')
   useWorkspaceDialogPreloads(persistedUIReady)
@@ -136,7 +138,7 @@ export const AppRootSurfaces = memo(function AppRootSurfaces({
           </OverlayBoundary>
         </Suspense>
       ) : null}
-      {statusBarVisible && supportsStatusBar ? (
+      {(statusBarVisible || orchestratorOpen) && supportsStatusBar ? (
         <Suspense fallback={<div className="h-6 min-h-[24px] shrink-0 bg-shell-frame" />}>
           <OverlayBoundary
             boundaryId="overlay.status-bar"

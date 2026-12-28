@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ESNext"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "paths": { "#shared/*": ["./src/shared/*"] },
+    "strict": true,
+    "noImplicitAny": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "rewriteRelativeImportExtensions": true,
+    "types": ["node", "electron-vite/node"]
+  },
+  "include": [
+    "src/types/**/*",
+    "src/shared/workflow/**/*.ts",
+    "src/shared/rpc-contract/workflow/**/*.ts",
+    "src/main/runtime/workflow/**/*.ts",
+    "src/main/runtime/rpc/methods/workflow/**/*.ts"
+  ]
+}

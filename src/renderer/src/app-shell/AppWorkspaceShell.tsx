@@ -27,6 +27,7 @@ import { TitlebarMainStrip } from './chrome/TitlebarMainStrip'
 import type { AppChromeLayout } from './chrome/use-app-chrome-layout'
 import type { LeftSidebarStyleVariables } from './appearance/left-sidebar-appearance'
 import type { FloatingWorkspacePanelState } from '../components/floating-terminal/workspace/use-floating-workspace-panel'
+import { useWorkflowOrchestratorStore } from '@/features/workflow-orchestrator/store/orchestrator-store'
 
 // Skips the shell render each workspace switch causes; its props only change on toggle.
 const MemoFloatingTerminalToggleButton = memo(FloatingTerminalToggleButton)
@@ -49,6 +50,9 @@ const MobilePage = lazy(() => import('../components/mobile/MobilePage'))
 const PluginsPage = lazy(() => import('../components/plugins/PluginsPage'))
 const Terminal = lazy(
   withTerminalWebglPrime(() => import('../components/terminal/workbench/Terminal'))
+)
+const WorkflowOrchestratorConsole = lazy(
+  () => import('../features/workflow-orchestrator/components/WorkflowOrchestratorConsole')
 )
 
 type WorktreeSidebarScrollRefs = {
@@ -159,6 +163,37 @@ export function AppWorkspaceShell(props: {
   const { setOpenWithFocus } = floatingWorkspace
   // `orca plugin shot` captures the right sidebar, which the parked launcher floats over.
   const capturingPluginShot = usePluginViewCaptureStore((s) => s.capturing)
+  const orchestratorOpen = useWorkflowOrchestratorStore((s) => s.consoleOpen)
+  const toggleOrchestrator = useWorkflowOrchestratorStore((s) => s.toggleConsoleOpen)
+  // Native Settings remains reachable from the preserved bottom StatusBar without closing orchestrator preference.
+  const orchestratorTakeover = orchestratorOpen && layout.activeView !== 'settings'
+  const classicShellRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!orchestratorTakeover) {
+      return
+    }
+    const active = document.activeElement
+    if (
+      active instanceof HTMLElement &&
+      classicShellRef.current &&
+      classicShellRef.current.contains(active)
+    ) {
+      active.blur()
+    }
+  }, [orchestratorTakeover])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const mod = navigator.userAgent.includes('Mac') ? e.metaKey : e.ctrlKey
+      if (mod && e.altKey && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        toggleOrchestrator()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [toggleOrchestrator])
   const toggleFloatingWorkspace = useCallback(
     () => setOpenWithFocus((open) => !open),
     [setOpenWithFocus]
@@ -200,14 +235,34 @@ export function AppWorkspaceShell(props: {
       {/* With or without the rail, the frame draws one card around the panes (main.css [data-shell-card]) so tabs
           and sidebar look the same either way; the content column paints nothing of its own. */}
       <div
-        className="app-shell-frame flex flex-row flex-1 min-h-0 overflow-hidden"
+        className="app-shell-frame relative flex flex-row flex-1 min-h-0 overflow-hidden"
         data-shell-card=""
         data-shell-card-no-status-bar={layout.statusBarShown === false ? '' : undefined}
         data-workspace-window={layout.workspaceWindowMode ? '' : undefined}
         data-bot-window={layout.botWindowMode ? '' : undefined}
       >
+        {orchestratorTakeover ? (
+          <div className="absolute inset-0 z-30 flex min-h-0 min-w-0 bg-[#0A0A0B]">
+            <Suspense fallback={null}>
+              <RecoverableRenderErrorBoundary
+                boundaryId="page.workflow-orchestrator"
+                surface="page"
+                resetKey="workflow-orchestrator"
+                title="多模型编排工作台发生渲染异常"
+                description="您的 Orca 原生工作区不受影响，可点击重试或按 Ctrl+Alt+Shift+O 返回经典模式。"
+              >
+                <WorkflowOrchestratorConsole />
+              </RecoverableRenderErrorBoundary>
+            </Suspense>
+          </div>
+        ) : null}
         {/* Keep the non-workspace titlebar from spanning the right sidebar. */}
-        <div className="flex flex-col flex-1 min-w-0 min-h-0">
+        <div
+          ref={classicShellRef}
+          inert={orchestratorTakeover}
+          aria-hidden={orchestratorTakeover || undefined}
+          className="flex flex-col flex-1 min-w-0 min-h-0"
+        >
           {/* Workspace tab groups reach the top; other pages retain the titlebar. */}
           {!layout.leftTitlebarChromeLayout.shouldMount ? (
             <div className="titlebar">
@@ -230,7 +285,7 @@ export function AppWorkspaceShell(props: {
               {titlebarMainStrip}
             </div>
           ) : null}
-          <div className="flex flex-row flex-1 min-h-0 overflow-hidden">
+          <div className="relative flex flex-row flex-1 min-h-0 overflow-hidden">
             <AppShellLeftColumn
               layout={layout}
               titlebarLeftControls={titlebarLeftControls}
@@ -275,7 +330,9 @@ export function AppWorkspaceShell(props: {
                     }
                   >
                     {layout.shouldMountTerminalWorkbench ? (
-                      <TerminalWorkbenchContainer isVisible={layout.terminalWorkbenchVisible}>
+                      <TerminalWorkbenchContainer
+                        isVisible={layout.terminalWorkbenchVisible && !orchestratorTakeover}
+                      >
                         <Suspense fallback={null}>
                           <RecoverableRenderErrorBoundary
                             boundaryId="terminal.workbench"
@@ -317,7 +374,7 @@ export function AppWorkspaceShell(props: {
           </div>
         </div>
         {/* Retain the shell for stable layout while heavy panels disconnect; tasks can unmount it. */}
-        {shouldMountRightSidebar ? (
+        {!orchestratorTakeover && shouldMountRightSidebar ? (
           <RightSidebarLazyHost layout={layout}>
             <RecoverableRenderErrorBoundary
               boundaryId="right-sidebar"
@@ -338,7 +395,8 @@ export function AppWorkspaceShell(props: {
           </RightSidebarLazyHost>
         ) : null}
         {/* Why: outside the content column so the parked launcher stays above the right sidebar too; hide while Settings is shown (unless open) so it never covers Settings switches. */}
-        {floatingWorkspace.showToggleButton &&
+        {!orchestratorTakeover &&
+        floatingWorkspace.showToggleButton &&
         !capturingPluginShot &&
         (layout.activeView !== 'settings' || floatingWorkspace.open) ? (
           <MemoFloatingTerminalToggleButton
