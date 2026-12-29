@@ -261,7 +261,7 @@ export function AppWorkspaceShell(props: {
           ref={classicShellRef}
           inert={orchestratorTakeover}
           aria-hidden={orchestratorTakeover || undefined}
-          className="flex flex-col flex-1 min-w-0 min-h-0"
+          className={`flex flex-col flex-1 min-w-0 min-h-0${orchestratorTakeover ? ' invisible' : ''}`}
         >
           {/* Workspace tab groups reach the top; other pages retain the titlebar. */}
           {!layout.leftTitlebarChromeLayout.shouldMount ? (

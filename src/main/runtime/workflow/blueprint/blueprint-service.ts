@@ -2,36 +2,101 @@ import {
   BlueprintDefinitionSchema,
   BlueprintNodeSchema
 } from '#shared/workflow/workflow-blueprint-validation'
-import type {
-  BlueprintNode,
-  WorkflowBlueprint,
-  WorkflowBlueprintDefinition,
-  WorkflowBlueprintGroup,
-  WorkflowBlueprintRunParams,
-  WorkflowGateDecideParams
+import { friendlyCliToolName } from '#shared/workflow/workflow-error-copy'
+import {
+  UNGROUPED_BLUEPRINT_GROUP_ID,
+  type BlueprintNode,
+  type WorkflowBlueprint,
+  type WorkflowBlueprintDefinition,
+  type WorkflowBlueprintGroup,
+  type WorkflowBlueprintRunParams,
+  type WorkflowGateDecideParams
 } from '#shared/workflow/workflow-phase6a-types'
-import type { WorkflowMutationResult, WorkflowRunSnapshot } from '#shared/workflow/workflow-types'
+import type {
+  CliRadarEntry,
+  WorkflowMutationResult,
+  WorkflowRunSnapshot
+} from '#shared/workflow/workflow-types'
 import { generateLowercaseId } from '#shared/workflow/workflow-validation'
+import type { CliRadarService } from '../adapters/cli-radar-service'
 import type { WorkflowEngine } from '../engine/workflow-engine'
 import { failMutation } from '../engine/workflow-interventions'
 import { executeIdempotentMutation } from '../engine/workflow-mutation-receipt'
+import { adaptBuiltinBlueprintClis } from './blueprint-builtins'
 import { decideBlueprintGate } from './blueprint-gate'
 import { instantiateBlueprintRun } from './blueprint-instantiation'
 
 export class WorkflowBlueprintService {
   constructor(
     private readonly engine: WorkflowEngine,
-    private readonly readSnapshot: (runId: string) => WorkflowRunSnapshot | null
+    private readonly readSnapshot: (runId: string) => WorkflowRunSnapshot | null,
+    private readonly radar?: CliRadarService
   ) {}
+
+  private validateRunnableBlueprintClis(
+    blueprint: WorkflowBlueprint,
+    clis: readonly CliRadarEntry[]
+  ): ReturnType<typeof failMutation> | null {
+    if (clis.length === 0) {
+      return null
+    }
+    const cliById = new Map(clis.map((c) => [c.id, c]))
+    for (const stage of blueprint.stages) {
+      for (const node of stage.nodes) {
+        if (node.nodeKind !== 'ai' || node.cliId === 'custom') {
+          continue
+        }
+        const entry = cliById.get(node.cliId)
+        if (entry && !entry.installed) {
+          return failMutation(
+            'CLI_UNAVAILABLE',
+            `节点「${node.title}」所选的 ${friendlyCliToolName(node.cliId)} 工具在本机未安装，请点击该节点切换为已安装的执行器后重试。`
+          )
+        }
+        if (node.readonly && entry && !entry.capabilities.readonlySupported) {
+          return failMutation(
+            'READONLY_UNSUPPORTED',
+            `节点「${node.title}」开启了只读审阅模式，但 ${friendlyCliToolName(node.cliId)} 暂不支持只读模式，请关闭只读模式或切换执行器后重试。`
+          )
+        }
+      }
+    }
+    return null
+  }
 
   listGroups() {
     return { groups: this.engine.db.blueprints.listGroups() }
   }
   listBlueprints(params: { groupId?: string } = {}) {
-    return { blueprints: this.engine.db.blueprints.listBlueprints(params.groupId) }
+    const cachedClis = this.radar?.getCachedClis() ?? []
+    const raw = this.engine.db.blueprints.listBlueprints(params.groupId)
+    return {
+      blueprints:
+        cachedClis.length > 0 ? raw.map((bp) => adaptBuiltinBlueprintClis(bp, cachedClis)) : raw
+    }
+  }
+  async listBlueprintsResolved(params: { groupId?: string } = {}) {
+    const clis = this.radar ? (await this.radar.listClis(false)).clis : []
+    const raw = this.engine.db.blueprints.listBlueprints(params.groupId)
+    return {
+      blueprints: clis.length > 0 ? raw.map((bp) => adaptBuiltinBlueprintClis(bp, clis)) : raw
+    }
   }
   getBlueprint(blueprintId: string) {
-    return this.engine.db.blueprints.getBlueprint(blueprintId)
+    const bp = this.engine.db.blueprints.getBlueprint(blueprintId)
+    if (!bp) {
+      return null
+    }
+    const cachedClis = this.radar?.getCachedClis() ?? []
+    return cachedClis.length > 0 ? adaptBuiltinBlueprintClis(bp, cachedClis) : bp
+  }
+  async getBlueprintResolved(blueprintId: string) {
+    const bp = this.engine.db.blueprints.getBlueprint(blueprintId)
+    if (!bp) {
+      return null
+    }
+    const clis = this.radar ? (await this.radar.listClis(false)).clis : []
+    return clis.length > 0 ? adaptBuiltinBlueprintClis(bp, clis) : bp
   }
 
   createGroup(params: {
@@ -84,6 +149,26 @@ export class WorkflowBlueprintService {
     return { ok: true, data: { deleted: this.engine.db.blueprints.deleteGroup(groupId) } }
   }
 
+  private ensureGroupExists(groupId: string): boolean {
+    if (this.engine.db.blueprints.getGroup(groupId)) {
+      return true
+    }
+    if (groupId !== UNGROUPED_BLUEPRINT_GROUP_ID) {
+      return false
+    }
+    const now = new Date().toISOString()
+    this.engine.db.blueprints.putGroup({
+      groupId: UNGROUPED_BLUEPRINT_GROUP_ID,
+      name: '未分组',
+      description: '',
+      sortOrder: 999_999,
+      isBuiltin: true,
+      createdAt: now,
+      updatedAt: now
+    })
+    return true
+  }
+
   createBlueprint(
     params: WorkflowBlueprintDefinition
   ): WorkflowMutationResult<{ blueprint: WorkflowBlueprint }> {
@@ -91,7 +176,7 @@ export class WorkflowBlueprintService {
     if (!parsed.success) {
       return failMutation('SCHEMA_VALIDATION_FAILED', parsed.error.message)
     }
-    if (!this.engine.db.blueprints.getGroup(params.groupId)) {
+    if (!this.ensureGroupExists(parsed.data.groupId)) {
       return failMutation('SCHEMA_VALIDATION_FAILED', 'Group not found')
     }
     const now = new Date().toISOString()
@@ -113,16 +198,19 @@ export class WorkflowBlueprintService {
     node?: BlueprintNode
     expectedRevision: number
   }): WorkflowMutationResult<{ blueprint: WorkflowBlueprint }> {
-    const old = this.getBlueprint(params.blueprintId)
-    if (!old) {
+    const rawOld = this.engine.db.blueprints.getBlueprint(params.blueprintId)
+    if (!rawOld) {
       return failMutation('SCHEMA_VALIDATION_FAILED', 'Blueprint not found')
     }
-    if (old.revision !== params.expectedRevision) {
+    if (rawOld.revision !== params.expectedRevision) {
       return failMutation('REVISION_CONFLICT', 'Blueprint changed; reload before saving')
     }
     if (Boolean(params.definition) === Boolean(params.node)) {
       return failMutation('SCHEMA_VALIDATION_FAILED', 'Provide exactly one definition or node')
     }
+    const cachedClis = this.radar?.getCachedClis() ?? []
+    const old =
+      params.node && cachedClis.length > 0 ? adaptBuiltinBlueprintClis(rawOld, cachedClis) : rawOld
     const { groupId, name, description, sortOrder, inputs, stages } = old
     let definition = params.definition ?? { groupId, name, description, sortOrder, inputs, stages }
     if (params.node) {
@@ -149,7 +237,7 @@ export class WorkflowBlueprintService {
     if (!parsed.success) {
       return failMutation('SCHEMA_VALIDATION_FAILED', parsed.error.message)
     }
-    if (!this.engine.db.blueprints.getGroup(parsed.data.groupId)) {
+    if (!this.ensureGroupExists(parsed.data.groupId)) {
       return failMutation('SCHEMA_VALIDATION_FAILED', 'Group not found')
     }
     const blueprint = {
@@ -163,6 +251,13 @@ export class WorkflowBlueprintService {
   }
 
   deleteBlueprint(blueprintId: string): WorkflowMutationResult<{ deleted: boolean }> {
+    const existing = this.engine.db.blueprints.getBlueprint(blueprintId)
+    if (existing?.isBuiltin) {
+      return failMutation(
+        'INVALID_STATE_TRANSITION',
+        '内置工作模式不支持删除，如需调整可直接修改节点或新建自定义工作模式。'
+      )
+    }
     return { ok: true, data: { deleted: this.engine.db.blueprints.deleteBlueprint(blueprintId) } }
   }
 
@@ -177,9 +272,19 @@ export class WorkflowBlueprintService {
       params.idempotencyKey,
       params,
       async () => {
-        const blueprint = this.getBlueprint(params.blueprintId)
-        if (!blueprint) {
+        const rawBlueprint = this.engine.db.blueprints.getBlueprint(params.blueprintId)
+        if (!rawBlueprint) {
           return failMutation('SCHEMA_VALIDATION_FAILED', 'Blueprint not found')
+        }
+        const needsCliRadar = rawBlueprint.stages.some((stage) =>
+          stage.nodes.some((node) => node.nodeKind === 'ai' && node.cliId !== 'custom')
+        )
+        const clis = needsCliRadar && this.radar ? (await this.radar.listClis(false)).clis : []
+        const blueprint =
+          clis.length > 0 ? adaptBuiltinBlueprintClis(rawBlueprint, clis) : rawBlueprint
+        const cliCheckError = this.validateRunnableBlueprintClis(blueprint, clis)
+        if (cliCheckError) {
+          return cliCheckError
         }
         let runId: string
         try {

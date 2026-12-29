@@ -324,8 +324,8 @@ describe('Phase 6A UI: Auto-layout state machine, dual-mode sidebar isolation, g
     expect(layout.feedbackBus?.drops).toHaveLength(3)
     expect(layout.feedbackBus?.risers).toHaveLength(1)
     expect(layout.feedbackBus?.risers[0].targetNodeId).toBe('implement')
-    expect(layout.feedbackBus?.labelText).toContain('公共回流主干')
-    expect(layout.feedbackBus?.labelText).toContain('上限 2 次')
+    expect(layout.feedbackBus?.labelText).not.toContain('公共回流主干')
+    expect(layout.feedbackBus?.labelText).toContain('最多 2 次')
   })
 
   it('strictly isolates Solo Chat history sidebar from Orchestration workflow mode groups tree', async () => {
@@ -492,9 +492,9 @@ describe('Phase 6A UI: Auto-layout state machine, dual-mode sidebar isolation, g
 
     render(<BlueprintWorkspaceStage />)
 
-    expect(screen.getByTestId('blueprint-steward-banner').textContent).toContain('流程管家')
-    expect(screen.getByTestId('blueprint-unified-feedback-bus')).toBeTruthy()
-    expect(screen.getByTestId('blueprint-header-status-pill').textContent).toContain('停在人工门禁')
+    expect(screen.queryByTestId('blueprint-steward-banner')).toBeNull()
+    expect(screen.getByTestId('blueprint-feedback-track')).toBeTruthy()
+    expect(screen.getByTestId('blueprint-header-status-pill').textContent).toContain('等待人工拍板')
 
     // Inline reject with comment directly on human gate card
     fireEvent.change(screen.getByTestId('gate-comment-input-approve_diff'), {
@@ -522,12 +522,12 @@ describe('Phase 6A UI: Auto-layout state machine, dual-mode sidebar isolation, g
     expect(screen.getByTestId('blueprint-node-config-form')).toBeTruthy()
     // Plain-language red line: no internal jargon leaked into UI
     const visibleText = document.body.textContent ?? ''
-    expect(visibleText).not.toMatch(/\bcliId\b|\beffort\b|\bJSONL\b/)
+    expect(visibleText).not.toMatch(/\bcliId\b|\beffort\b|\bJSONL\b|公共回流主干|流程管家/)
 
-    fireEvent.change(screen.getByTestId('node-config-title-input'), {
-      target: { value: '独立只读安全复审' }
-    })
-    fireEvent.click(screen.getByTestId('node-config-save-btn'))
+    // Edit title and blur -> auto-saves without redundant manual save button
+    const titleInput = screen.getByTestId('node-config-title-input')
+    fireEvent.change(titleInput, { target: { value: '独立只读安全复审' } })
+    fireEvent.blur(titleInput)
     await waitFor(() => {
       expect(updateCalls).toHaveLength(1)
     })
@@ -541,11 +541,15 @@ describe('Phase 6A UI: Auto-layout state machine, dual-mode sidebar isolation, g
       })
     })
 
-    // Run workflow with optional directory left blank
-    fireEvent.change(screen.getByTestId('blueprint-input-goal'), {
+    // Return to edit mode -> shared ComposerCapsule is available for dispatching runs
+    fireEvent.click(screen.getByTestId('blueprint-back-to-edit-btn'))
+    await waitFor(() => {
+      expect(screen.getByTestId('blueprint-composer-input')).toBeTruthy()
+    })
+    fireEvent.change(screen.getByTestId('blueprint-composer-input'), {
       target: { value: '无仓库脚本执行验证' }
     })
-    fireEvent.click(screen.getByTestId('blueprint-run-submit-btn'))
+    fireEvent.click(screen.getByTestId('blueprint-composer-submit-btn'))
     await waitFor(() => {
       expect(runCalls).toHaveLength(1)
     })

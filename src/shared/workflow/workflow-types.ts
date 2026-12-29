@@ -476,8 +476,8 @@ export type {
   OrchestrationMode
 } from './workflow-phase5b-types'
 
+export { UNGROUPED_BLUEPRINT_GROUP_ID } from './workflow-phase6a-types'
 export type {
-  BlueprintCircuitBreaker,
   BlueprintGateDecision,
   BlueprintInput,
   BlueprintNode,

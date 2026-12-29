@@ -2,6 +2,7 @@ import React from 'react'
 import { Code2, FileText, RotateCcw, Terminal, Users, X } from 'lucide-react'
 import { CommentMarkdownAsync } from '@/components/comment-markdown/comment-markdown-lazy'
 import { cn } from '@/lib/class-names'
+import { formatFriendlyWorkflowError } from '../../../../../shared/workflow/workflow-error-copy'
 import { cleanStructuredStreamText } from '../../../../../shared/workflow/workflow-output-sanitizer'
 import type {
   BlueprintNode,
@@ -11,7 +12,8 @@ import type {
   WorkflowNodeDetailResult,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
-import type { BlueprintNodeDrawerTab } from '../store/orchestrator-types'
+import type { BlueprintAutoSaveStatus, BlueprintNodeDrawerTab } from '../store/orchestrator-types'
+import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
 import { BlueprintNodeConfigForm } from './BlueprintNodeConfigForm'
 import { formatDurationMs, nodeStatusLabel } from './status-helpers'
 
@@ -19,6 +21,7 @@ type BlueprintNodeDrawerProps = {
   blueprint: WorkflowBlueprint
   node: BlueprintNode
   stageIndex: number
+  viewMode: BlueprintCanvasViewMode
   tab: BlueprintNodeDrawerTab
   onTabChange: (tab: BlueprintNodeDrawerTab) => void
   onClose: () => void
@@ -26,8 +29,10 @@ type BlueprintNodeDrawerProps = {
   runtime?: NodeRuntimeRecord
   detail?: WorkflowNodeDetailResult
   clis: CliRadarEntry[]
-  saving: boolean
+  autoSaveStatus: BlueprintAutoSaveStatus
+  canDelete: boolean
   onSaveNode: (updatedNode: BlueprintNode) => Promise<boolean>
+  onDeleteNode: () => void
 }
 
 function BlueprintNodeLivePanel({
@@ -51,16 +56,22 @@ function BlueprintNodeLivePanel({
   const titleById = new Map(
     (bpState?.blueprint.stages ?? []).flatMap((s) => s.nodes.map((n) => [n.nodeId, n.title]))
   )
-  const cleanedSummary = cleanStructuredStreamText(
-    detail?.manifest?.summary ?? attempts.at(-1)?.summary ?? ''
+  const rawCleanedSummary = cleanStructuredStreamText(
+    runtime?.status === 'Error'
+      ? (runtime.lastError?.message ?? detail?.manifest?.summary ?? attempts.at(-1)?.summary ?? '')
+      : (detail?.manifest?.summary ?? attempts.at(-1)?.summary ?? '')
   )
+  const cleanedSummary =
+    runtime?.status === 'Error' && node.nodeKind === 'ai'
+      ? formatFriendlyWorkflowError(rawCleanedSummary, node.cliId).message
+      : rawCleanedSummary
   const artifacts = detail?.manifest?.artifacts ?? attempts.at(-1)?.artifacts ?? []
 
   if (!snapshot) {
     return (
       <div className="flex flex-col gap-2 py-8 text-center text-xs text-[#71717A]">
-        <div>当前尚未启动运行</div>
-        <div>点击底部「运行工作流」后，此处将实时展示该节点的清洗输出、产出物与打回历史</div>
+        <div>当前尚未进入运行态</div>
+        <div>在底部输入任务需求发起运行后，此处将展示该节点的执行输出与退回记录</div>
       </div>
     )
   }
@@ -71,7 +82,7 @@ function BlueprintNodeLivePanel({
         <div>
           <div className="text-[11px] text-[#71717A]">当前状态</div>
           <div className="mt-0.5 font-medium text-[#F4F4F5]">
-            {runtime ? nodeStatusLabel(runtime.status) : '待运行'}
+            {runtime ? nodeStatusLabel(runtime.status) : '待执行'}
           </div>
         </div>
         <div>
@@ -83,7 +94,7 @@ function BlueprintNodeLivePanel({
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <div className="text-xs font-medium text-[#D4D4D8]">清洗后输出</div>
+        <div className="text-xs font-medium text-[#D4D4D8]">执行输出</div>
         {cleanedSummary ? (
           <div className="orca-orch-markdown rounded-xl border border-white/[0.08] bg-[#141416] p-3 text-xs">
             <CommentMarkdownAsync content={cleanedSummary} />
@@ -115,11 +126,11 @@ function BlueprintNodeLivePanel({
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-1.5 text-xs font-medium text-[#D4D4D8]">
           <RotateCcw size={12} className="text-[#F87171]" aria-hidden />
-          <span>打回历史（{rejectHistory.length}）</span>
+          <span>退回历史（{rejectHistory.length}）</span>
         </div>
         {rejectHistory.length === 0 ? (
           <div className="rounded-xl border border-white/[0.06] bg-[#141416]/50 px-3 py-2.5 text-xs text-[#71717A]">
-            暂无打回记录
+            暂无退回记录
           </div>
         ) : (
           <div className="flex flex-col gap-1.5">
@@ -148,6 +159,7 @@ export function BlueprintNodeDrawer({
   blueprint,
   node,
   stageIndex,
+  viewMode,
   tab,
   onTabChange,
   onClose,
@@ -155,13 +167,18 @@ export function BlueprintNodeDrawer({
   runtime,
   detail,
   clis,
-  saving,
-  onSaveNode
+  autoSaveStatus,
+  canDelete,
+  onSaveNode,
+  onDeleteNode
 }: BlueprintNodeDrawerProps): React.JSX.Element {
+  const isEditMode = viewMode === 'edit'
+  const effectiveTab = isEditMode ? 'config' : tab
+
   return (
     <aside
       data-testid="blueprint-node-drawer"
-      className="flex h-full w-[340px] shrink-0 flex-col border-l border-white/[0.1] bg-[#111114]"
+      className="flex h-full w-[320px] xl:w-[340px] shrink-0 flex-col border-l border-white/[0.1] bg-[#111114]"
     >
       <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
@@ -185,45 +202,47 @@ export function BlueprintNodeDrawer({
         </button>
       </div>
 
-      <div
-        className="grid shrink-0 grid-cols-2 border-b border-white/[0.08] px-3"
-        role="tablist"
-        aria-label="节点面板切换"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'live'}
-          data-testid="blueprint-drawer-tab-live"
-          onClick={() => onTabChange('live')}
-          className={cn(
-            'border-b-2 py-2.5 text-xs font-medium transition-colors',
-            tab === 'live'
-              ? 'border-[#38BDF8] text-[#F4F4F5]'
-              : 'border-transparent text-[#71717A] hover:text-[#D4D4D8]'
-          )}
+      {!isEditMode ? (
+        <div
+          className="grid shrink-0 grid-cols-2 border-b border-white/[0.08] px-3"
+          role="tablist"
+          aria-label="节点面板切换"
         >
-          执行实况
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'config'}
-          data-testid="blueprint-drawer-tab-config"
-          onClick={() => onTabChange('config')}
-          className={cn(
-            'border-b-2 py-2.5 text-xs font-medium transition-colors',
-            tab === 'config'
-              ? 'border-[#38BDF8] text-[#F4F4F5]'
-              : 'border-transparent text-[#71717A] hover:text-[#D4D4D8]'
-          )}
-        >
-          节点编排
-        </button>
-      </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'live'}
+            data-testid="blueprint-drawer-tab-live"
+            onClick={() => onTabChange('live')}
+            className={cn(
+              'border-b-2 py-2.5 text-xs font-medium transition-colors',
+              effectiveTab === 'live'
+                ? 'border-[#38BDF8] text-[#F4F4F5]'
+                : 'border-transparent text-[#71717A] hover:text-[#D4D4D8]'
+            )}
+          >
+            执行实况
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'config'}
+            data-testid="blueprint-drawer-tab-config"
+            onClick={() => onTabChange('config')}
+            className={cn(
+              'border-b-2 py-2.5 text-xs font-medium transition-colors',
+              effectiveTab === 'config'
+                ? 'border-[#38BDF8] text-[#F4F4F5]'
+                : 'border-transparent text-[#71717A] hover:text-[#D4D4D8]'
+            )}
+          >
+            节点编排
+          </button>
+        </div>
+      ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 scrollbar-sleek">
-        {tab === 'live' ? (
+        {effectiveTab === 'live' ? (
           <BlueprintNodeLivePanel
             node={node}
             snapshot={snapshot}
@@ -231,15 +250,24 @@ export function BlueprintNodeDrawer({
             detail={detail}
           />
         ) : (
-          <BlueprintNodeConfigForm
-            key={`${blueprint.blueprintId}_${node.nodeId}_${blueprint.revision}`}
-            blueprint={blueprint}
-            node={node}
-            stageIndex={stageIndex}
-            clis={clis}
-            saving={saving}
-            onSave={onSaveNode}
-          />
+          <>
+            {!isEditMode ? (
+              <div className="mb-3 rounded-lg border border-white/[0.08] bg-[#141416] px-2.5 py-2 text-[11px] text-[#A1A1AA]">
+                此处修改将自动保存至工作模式，仅对下次新发起的运行生效。
+              </div>
+            ) : null}
+            <BlueprintNodeConfigForm
+              key={`${blueprint.blueprintId}_${node.nodeId}`}
+              blueprint={blueprint}
+              node={node}
+              stageIndex={stageIndex}
+              clis={clis}
+              autoSaveStatus={autoSaveStatus}
+              canDelete={canDelete}
+              onAutoSave={onSaveNode}
+              onDeleteNode={onDeleteNode}
+            />
+          </>
         )}
       </div>
     </aside>

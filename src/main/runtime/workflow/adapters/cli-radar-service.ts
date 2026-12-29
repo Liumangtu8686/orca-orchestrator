@@ -348,6 +348,10 @@ export class CliRadarService {
 
   constructor(private readonly adapters: CliAdapterRegistry) {}
 
+  getCachedClis(): CliRadarEntry[] {
+    return this.cachedResult?.clis ?? []
+  }
+
   async listClis(refresh = false): Promise<WorkflowCliListResult> {
     const now = Date.now()
     if (!refresh && this.cachedResult && now - this.cachedAtMs <= CACHE_TTL_MS) {

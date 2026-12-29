@@ -1,8 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type {
-  BlueprintRuntimeState,
-  WorkflowBlueprint,
-  WorkflowBlueprintGroup
+import {
+  UNGROUPED_BLUEPRINT_GROUP_ID,
+  type BlueprintRuntimeState,
+  type WorkflowBlueprint,
+  type WorkflowBlueprintGroup
 } from '#shared/workflow/workflow-phase6a-types'
 import { BUILTIN_BLUEPRINT_GROUPS, BUILTIN_BLUEPRINTS } from '../blueprint/blueprint-builtins'
 
@@ -36,21 +37,14 @@ export class WorkflowBlueprintStore {
   constructor(private readonly db: DatabaseSync) {}
 
   seed(): void {
-    const key = 'phase6a_blueprints_seeded_v1'
-    if (this.db.prepare('SELECT 1 FROM workflow_meta WHERE key = ?').get(key)) {
-      return
-    }
     const now = new Date().toISOString()
-    const count = this.db.prepare('SELECT COUNT(*) AS count FROM workflow_blueprints').get() as {
-      count: number
-    }
-    if (count.count === 0) {
-      for (const group of BUILTIN_BLUEPRINT_GROUPS) {
-        if (!this.getGroup(group.groupId)) {
-          this.putGroup({ ...group, isBuiltin: true, createdAt: now, updatedAt: now })
-        }
+    for (const group of BUILTIN_BLUEPRINT_GROUPS) {
+      if (!this.getGroup(group.groupId)) {
+        this.putGroup({ ...group, isBuiltin: true, createdAt: now, updatedAt: now })
       }
-      for (const blueprint of BUILTIN_BLUEPRINTS) {
+    }
+    for (const blueprint of BUILTIN_BLUEPRINTS) {
+      if (!this.getBlueprint(blueprint.blueprintId)) {
         this.putBlueprint({
           ...blueprint,
           isBuiltin: true,
@@ -60,8 +54,12 @@ export class WorkflowBlueprintStore {
         })
       }
     }
+    const key = 'phase6a_blueprints_seeded_v1'
     this.db
-      .prepare('INSERT INTO workflow_meta (key, value, updated_at) VALUES (?, ?, ?)')
+      .prepare(
+        `INSERT INTO workflow_meta (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO NOTHING`
+      )
       .run(key, '1', now)
   }
 
@@ -72,6 +70,7 @@ export class WorkflowBlueprintStore {
       }[]
     )
       .map((row) => JSON.parse(row.record_json) as WorkflowBlueprintGroup)
+      .filter((group) => group.groupId !== UNGROUPED_BLUEPRINT_GROUP_ID)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt))
   }
 

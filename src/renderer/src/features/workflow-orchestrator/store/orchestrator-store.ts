@@ -1,10 +1,18 @@
 import { create } from 'zustand'
 import type { WorkflowErrorCode } from '../../../../../shared/workflow/workflow-types'
 import { workflowRpcClient } from '../rpc/workflow-rpc-client'
-import { clearLastWorkspaceBinding, loadLastWorkspaceBinding } from '../utils/workspace-probe'
+import {
+  clearBlueprintWorkspaceBinding,
+  clearLastWorkspaceBinding,
+  loadBlueprintWorkspaceBinding,
+  loadLastWorkspaceBinding
+} from '../utils/workspace-probe'
 import { createDefaultDraft, groupRunNodesIntoStages } from './orchestrator-draft-helpers'
 import { createAutonomousActions } from './orchestrator-autonomous-actions'
-import { createBlueprintActions } from './orchestrator-blueprint-actions'
+import {
+  createBlueprintActions,
+  resetBlueprintActionQueues
+} from './orchestrator-blueprint-actions'
 import { createBoardActions } from './orchestrator-board-actions'
 import { createDraftActions } from './orchestrator-draft-actions'
 import {
@@ -23,7 +31,7 @@ import type {
   PaneId
 } from './orchestrator-types'
 
-export { nodeDetailKey }
+export { nodeDetailKey, withInitialAttachmentRefs }
 export type { OrchestratorStore }
 
 let noticeCounter = 0
@@ -57,6 +65,12 @@ function makeNotice(
 
 function buildInitialState(): OrchestratorStoreData {
   const savedProject = loadLastWorkspaceBinding()
+  const savedBlueprintWorkspace = loadBlueprintWorkspaceBinding() ?? {
+    workspacePolicy: 'none' as const,
+    workspaceLabel: '',
+    repoPath: '',
+    baseRef: 'HEAD'
+  }
   const seedDraft = () => ({
     ...createDefaultDraft('single_chat', 'codex'),
     ...savedProject
@@ -89,12 +103,18 @@ function buildInitialState(): OrchestratorStoreData {
     blueprintGroups: [],
     blueprints: [],
     blueprintsLoading: false,
+    draftBlueprint: null,
     selectedBlueprintId: null,
+    blueprintWorkspaceBinding: savedBlueprintWorkspace,
+    blueprintEmptyStagesById: {},
+    blueprintAiPlanning: null,
+    blueprintAiPreview: null,
+    blueprintAutoSaveStatus: 'idle',
     activeBlueprintRunIdByBlueprintId: {},
     blueprintRunsByBlueprintId: {},
     blueprintRunHistoryOpen: false,
     selectedBlueprintNodeId: null,
-    blueprintNodeDrawerTab: 'live',
+    blueprintNodeDrawerTab: 'config',
     clis: [],
     clisLoading: false,
     clisDetectedAt: null,
@@ -370,9 +390,11 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
       disposeAllRunStreams()
       snapshotReqGenByRunId.clear()
       resetNodeDetailGenerations()
+      resetBlueprintActionQueues()
       paneEpochByPaneId.primary = 0
       paneEpochByPaneId.secondary = 0
       clearLastWorkspaceBinding()
+      clearBlueprintWorkspaceBinding()
       set(buildInitialState())
     }
   }

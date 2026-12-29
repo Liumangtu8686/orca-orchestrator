@@ -1,6 +1,7 @@
 import type {
   ApprovalPolicy,
   BlueprintNode,
+  BlueprintStage,
   CliRadarEntry,
   InjectionDeliveryMode,
   NodeMcpPolicy,
@@ -23,10 +24,26 @@ import type {
   WorkflowTemplateRecord,
   WorkspacePolicy
 } from '../../../../../shared/workflow/workflow-types'
+import type { ResolvedWorkspaceBinding } from '../utils/workspace-probe'
 
 export type WorkbenchMode = 'solo' | 'orchestrate'
 export type SoloChatMode = 'autonomous' | 'direct'
 export type BlueprintNodeDrawerTab = 'live' | 'config'
+export type BlueprintAutoSaveStatus = 'idle' | 'saving' | 'saved' | 'error'
+
+export type BlueprintEmptyStageSlot = {
+  index: number
+  stageId: string
+  title: string
+}
+
+export type BlueprintAiPreview = {
+  blueprintId: string
+  instruction: string
+  title: string
+  rationale: string
+  stages: BlueprintStage[]
+}
 
 export type PaneId = 'primary' | 'secondary'
 
@@ -167,7 +184,13 @@ export type OrchestratorStoreData = {
   blueprintGroups: WorkflowBlueprintGroup[]
   blueprints: WorkflowBlueprint[]
   blueprintsLoading: boolean
+  draftBlueprint: WorkflowBlueprint | null
   selectedBlueprintId: string | null
+  blueprintWorkspaceBinding: ResolvedWorkspaceBinding
+  blueprintEmptyStagesById: Record<string, BlueprintEmptyStageSlot[]>
+  blueprintAiPlanning: { blueprintId: string; requestId: string; kind: 'draft' | 'adjust' } | null
+  blueprintAiPreview: BlueprintAiPreview | null
+  blueprintAutoSaveStatus: BlueprintAutoSaveStatus
   activeBlueprintRunIdByBlueprintId: Record<string, string | null>
   blueprintRunsByBlueprintId: Record<string, WorkflowRunListItem[]>
   blueprintRunHistoryOpen: boolean
@@ -382,6 +405,9 @@ export type OrchestratorStore = OrchestratorStoreData & {
   toggleRunPinned: (runId: string, pinned: boolean) => Promise<boolean>
   refreshBlueprintCatalog: () => Promise<void>
   selectBlueprint: (blueprintId: string) => Promise<void>
+  startNewBlueprintDraft: (preferredGroupId?: string | null) => void
+  discardEmptyBlueprintDraft: () => void
+  setBlueprintWorkspaceBinding: (binding: ResolvedWorkspaceBinding) => void
   createBlueprintGroup: (name: string, description?: string) => Promise<boolean>
   updateBlueprintGroup: (
     groupId: string,
@@ -389,6 +415,18 @@ export type OrchestratorStore = OrchestratorStoreData & {
   ) => Promise<boolean>
   deleteBlueprintGroup: (groupId: string) => Promise<boolean>
   createBlueprint: (definition: WorkflowBlueprintDefinition) => Promise<WorkflowBlueprint | null>
+  renameBlueprint: (blueprintId: string, name: string) => Promise<boolean>
+  moveBlueprintGroup: (blueprintId: string, groupId: string) => Promise<boolean>
+  addBlueprintNode: (blueprintId: string, stageId: string) => Promise<boolean>
+  addBlueprintStage: (blueprintId: string, insertIndex?: number) => Promise<boolean>
+  renameBlueprintStage: (blueprintId: string, stageId: string, title: string) => Promise<boolean>
+  removeBlueprintNode: (blueprintId: string, stageId: string, nodeId: string) => Promise<boolean>
+  removeBlueprintEmptyStage: (blueprintId: string, stageId: string) => void
+  draftBlueprintWithAi: (instruction: string) => Promise<boolean>
+  previewAdjustBlueprintWithAi: (blueprintId: string, instruction: string) => Promise<boolean>
+  applyBlueprintAiPreview: () => Promise<boolean>
+  clearBlueprintAiPreview: () => void
+  cancelBlueprintAiPlan: () => Promise<void>
   updateBlueprintNode: (blueprintId: string, node: BlueprintNode) => Promise<boolean>
   updateBlueprintDefinition: (
     blueprintId: string,

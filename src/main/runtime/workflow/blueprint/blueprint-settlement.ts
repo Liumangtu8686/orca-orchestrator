@@ -1,3 +1,4 @@
+import { formatFriendlyWorkflowError } from '#shared/workflow/workflow-error-copy'
 import type { BlueprintRuntimeState } from '#shared/workflow/workflow-phase6a-types'
 import { cleanStructuredStreamText } from '#shared/workflow/workflow-output-sanitizer'
 import type {
@@ -24,10 +25,18 @@ export function recordBlueprintExit(
   if (!state) {
     return false
   }
-  const summary = cleanStructuredStreamText(exit.assistantSummary || exit.rawStderrTail).slice(
+  const failed = exit.exitCode !== 0 || exit.timedOut || exit.authBlocked || exit.cancelled
+  const nodeSpec = state.blueprint.stages
+    .flatMap((stage) => stage.nodes)
+    .find((spec) => spec.nodeId === node.nodeId)
+  const rawSummary = cleanStructuredStreamText(exit.assistantSummary || exit.rawStderrTail).slice(
     0,
     32768
   )
+  const summary =
+    failed && nodeSpec?.nodeKind === 'ai'
+      ? formatFriendlyWorkflowError(rawSummary, nodeSpec.cliId).message
+      : rawSummary
   let manifest = collected?.manifest
   if (!manifest) {
     manifest = {
@@ -73,10 +82,6 @@ export function recordBlueprintExit(
     saveBlueprintState(engine, run.runId, state, now, events)
     return true
   }
-  const failed = exit.exitCode !== 0 || exit.timedOut || exit.authBlocked || exit.cancelled
-  const nodeSpec = state.blueprint.stages
-    .flatMap((stage) => stage.nodes)
-    .find((spec) => spec.nodeId === node.nodeId)
   const verdict =
     nodeSpec?.nodeKind === 'ai'
       ? /^VERDICT:[ \t]*REJECT:[ \t]*(\S[^\r\n]*)$/im.exec(

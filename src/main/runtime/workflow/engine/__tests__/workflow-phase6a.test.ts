@@ -7,6 +7,7 @@ import type {
   WorkflowBlueprintDefinition
 } from '#shared/workflow/workflow-phase6a-types'
 import type { WorkflowMutationResult } from '#shared/workflow/workflow-types'
+import { formatFriendlyWorkflowError } from '#shared/workflow/workflow-error-copy'
 import { BlueprintDefinitionSchema } from '#shared/workflow/workflow-blueprint-validation'
 import { normalizeWorkflowSessionSpec } from '#shared/workflow/workflow-validation'
 import { CliAdapterRegistry } from '../../adapters/cli-adapter-registry'
@@ -130,7 +131,7 @@ async function start(control: WorkflowControlService, def = definition(), repoPa
   return { runId: result.snapshot.run.runId, blueprint, params }
 }
 
-it('migrates a populated old SQLite database without losing runs and seeds once after deletion', async () => {
+it('migrates a populated old SQLite database without losing runs and idempotently restores missing builtins', async () => {
   const root = await directory()
   const path = join(root, 'old.sqlite')
   const old = new DatabaseSync(path)
@@ -173,7 +174,7 @@ it('migrates a populated old SQLite database without losing runs and seeds once 
   db.close()
   const reopened = new WorkflowDb(path)
   expect(reopened.listRuns()).toHaveLength(1)
-  expect(reopened.blueprints.listBlueprints()).toHaveLength(0)
+  expect(reopened.blueprints.listBlueprints()).toHaveLength(3)
   reopened.close()
 })
 
@@ -504,4 +505,208 @@ it('routes AI execution failure through the same bounded review policy', async (
   expect(
     done.blueprintState?.attempts.filter((attempt) => attempt.nodeId === 'review_ai')
   ).toHaveLength(2)
+})
+
+it('supports optional ungrouped blueprints without breaking foreign keys or visible groups list', async () => {
+  const { control, db } = await harness()
+  const ungroupedDef = { ...definition(), groupId: 'group_ungrouped', name: 'Ungrouped Mode' }
+  const { blueprint } = data(control.blueprints.createBlueprint(ungroupedDef))
+  expect(blueprint.groupId).toBe('group_ungrouped')
+  // System placeholder group stays hidden from user-facing listGroups
+  expect(db.blueprints.listGroups().map((g) => g.groupId)).not.toContain('group_ungrouped')
+  expect(control.blueprints.listBlueprints().blueprints.map((b) => b.blueprintId)).toContain(
+    blueprint.blueprintId
+  )
+  // Moving an existing blueprint back to ungrouped also succeeds
+  const moved = data(
+    control.blueprints.updateBlueprint({
+      blueprintId: blueprint.blueprintId,
+      expectedRevision: blueprint.revision,
+      definition: { ...ungroupedDef, name: 'Renamed Ungrouped' }
+    })
+  )
+  expect(moved.blueprint.name).toBe('Renamed Ungrouped')
+})
+
+it('auto-adapts persisted builtin codex blueprints when codex is missing and intercepts uninstalled user CLIs cleanly', async () => {
+  const { db, adapters, engine } = await harness()
+  const fakeRadar = {
+    getCachedClis: () => [
+      {
+        id: 'codex',
+        name: 'OpenAI Codex CLI',
+        primary: true,
+        installed: false,
+        online: false,
+        status: 'offline' as const,
+        command: null,
+        executable: null,
+        version: null,
+        authDetail: null,
+        capabilitiesSource: 'declared_profile' as const,
+        capabilities: {
+          nonInteractive: true,
+          streamingJson: true,
+          readonlySupported: true,
+          interruptVerified: false
+        },
+        adapterRegistered: true,
+        latencyMs: 1,
+        availableModels: [],
+        defaultModel: 'gpt-6.1-sol',
+        supportedEfforts: ['medium' as const, 'high' as const]
+      },
+      {
+        id: 'agy',
+        name: 'Antigravity CLI',
+        primary: true,
+        installed: true,
+        online: true,
+        status: 'online' as const,
+        command: 'agy',
+        executable: 'D:\\soft\\AgyCli\\bin\\agy.exe',
+        version: '1.0.0',
+        authDetail: 'Authenticated',
+        capabilitiesSource: 'live_verified' as const,
+        capabilities: {
+          nonInteractive: true,
+          streamingJson: true,
+          readonlySupported: true,
+          interruptVerified: false
+        },
+        adapterRegistered: true,
+        latencyMs: 1,
+        availableModels: [{ id: 'Gemini 4 Neon', label: 'Gemini 4 Neon' }],
+        defaultModel: 'Gemini 4 Neon',
+        supportedEfforts: ['medium' as const, 'high' as const]
+      }
+    ],
+    listClis: async () => ({
+      schemaVersion: '1.1.0',
+      detectedAt: new Date().toISOString(),
+      cached: false,
+      platform: process.platform,
+      clis: fakeRadar.getCachedClis()
+    })
+  }
+  const controlWithRadar = new WorkflowControlService(
+    engine,
+    fakeRadar as unknown as ConstructorParameters<typeof WorkflowControlService>[1]
+  )
+  // Simulate an old SQLite row still containing codex + legacy title
+  const rawDev = db.blueprints.getBlueprint('blueprint_development')!
+  expect(rawDev.stages[0]!.nodes[0]!.nodeKind === 'ai' && rawDev.stages[0]!.nodes[0]!.cliId).toBe(
+    'codex'
+  )
+
+  const resolved = await controlWithRadar.blueprints.listBlueprintsResolved()
+  const adaptedDev = resolved.blueprints.find((b) => b.blueprintId === 'blueprint_development')!
+  const firstNode = adaptedDev.stages[0]!.nodes[0]!
+  expect(firstNode.nodeKind === 'ai' && firstNode.cliId).toBe('agy')
+  expect(firstNode.nodeKind === 'ai' && firstNode.model).toBe('Gemini 4 Neon')
+
+  // User-created blueprint pointing to uninstalled codex is intercepted before spawn with plain-Chinese message
+  const customWithCodex = data(
+    controlWithRadar.blueprints.createBlueprint({
+      groupId: 'group_development',
+      name: 'User Codex Flow',
+      description: '',
+      sortOrder: 5,
+      inputs: [{ key: 'goal', label: 'Goal', kind: 'textarea', required: true }],
+      stages: [
+        {
+          stageId: 'stage_1',
+          title: '实现',
+          nodes: [
+            {
+              nodeId: 'n1',
+              title: '写代码',
+              nodeKind: 'ai',
+              cliId: 'codex',
+              model: 'gpt-6.1-sol',
+              effort: 'medium',
+              prompt: '{{input.goal}}',
+              readonly: false
+            }
+          ]
+        }
+      ]
+    })
+  )
+  const blockedRun = await controlWithRadar.blueprints.runBlueprint({
+    blueprintId: customWithCodex.blueprint.blueprintId,
+    inputs: { goal: 'test' },
+    idempotencyKey: 'cli-missing-check'
+  })
+  expect(blockedRun.ok).toBe(false)
+  if (!blockedRun.ok) {
+    expect(blockedRun.code).toBe('CLI_UNAVAILABLE')
+    expect(blockedRun.message).toContain('本机未安装')
+    expect(blockedRun.message).not.toContain('ENOENT')
+  }
+
+  // Error copy translator converts raw Windows spawn ENOENT into plain Chinese without clobbering shell/test logs
+  const translated = formatFriendlyWorkflowError(
+    'CLI exited with code null: spawn C:\\Windows\\System32\\codex ENOENT',
+    'codex'
+  )
+  expect(translated.isCliMissing).toBe(true)
+  expect(translated.message).toContain('本机未安装 Codex 工具')
+  expect(translated.message).not.toContain('ENOENT')
+  const shellTestLog = formatFriendlyWorkflowError(
+    'FAIL foo.test.ts: ENOENT: no such file or directory, open /tmp/a.txt',
+    'shell'
+  )
+  expect(shellTestLog.isCliMissing).toBe(false)
+  expect(shellTestLog.message).toContain('FAIL foo.test.ts')
+  const proseMention = formatFriendlyWorkflowError(
+    'Review passed: fixed ENOENT handling in file reader.',
+    'agy'
+  )
+  expect(proseMention.isCliMissing).toBe(false)
+  expect(proseMention.message).toContain('Review passed')
+  expect(adapters.resolve('agy', null)).not.toBeNull()
+})
+
+it('blocks deleting builtin blueprints and idempotently re-seeds missing builtins without clobbering user data', async () => {
+  const { db, control } = await harness()
+  const builtinsBefore = control.blueprints.listBlueprints().blueprints.filter((b) => b.isBuiltin)
+  expect(builtinsBefore.length).toBeGreaterThanOrEqual(2)
+  const targetBuiltin = builtinsBefore[0]!
+
+  // 1. Builtin blueprint cannot be deleted via service
+  const blocked = control.blueprints.deleteBlueprint(targetBuiltin.blueprintId)
+  expect(blocked.ok).toBe(false)
+  if (!blocked.ok) {
+    expect(blocked.code).toBe('INVALID_STATE_TRANSITION')
+    expect(blocked.message).toContain('内置工作模式不支持删除')
+  }
+
+  // 2. User edits another builtin + creates a custom blueprint, and simulates a previously deleted builtin row
+  const editedBuiltin = builtinsBefore[1]!
+  const edited = data(
+    control.blueprints.updateBlueprint({
+      blueprintId: editedBuiltin.blueprintId,
+      expectedRevision: editedBuiltin.revision,
+      definition: {
+        groupId: editedBuiltin.groupId,
+        name: '用户自定义改名内置流',
+        description: editedBuiltin.description,
+        sortOrder: editedBuiltin.sortOrder,
+        inputs: editedBuiltin.inputs,
+        stages: editedBuiltin.stages
+      }
+    })
+  )
+  const custom = data(control.blueprints.createBlueprint(definition()))
+  db.blueprints.deleteBlueprint(targetBuiltin.blueprintId)
+  expect(db.blueprints.getBlueprint(targetBuiltin.blueprintId)).toBeNull()
+
+  // 3. Re-seeding restores only the missing builtin without overwriting edited builtin or custom blueprint
+  db.blueprints.seed()
+  expect(db.blueprints.getBlueprint(targetBuiltin.blueprintId)).not.toBeNull()
+  expect(db.blueprints.getBlueprint(edited.blueprint.blueprintId)?.name).toBe(
+    '用户自定义改名内置流'
+  )
+  expect(db.blueprints.getBlueprint(custom.blueprint.blueprintId)?.name).toBe('Phase6a example')
 })

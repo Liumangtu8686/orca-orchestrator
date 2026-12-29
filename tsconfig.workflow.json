@@ -13,7 +13,7 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "rewriteRelativeImportExtensions": true,
-    "types": ["node", "electron-vite/node"]
+    "types": ["node", "electron-vite/node", "vite/client"]
   },
   "include": [
     "src/types/**/*",

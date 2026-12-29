@@ -4,17 +4,27 @@ import type {
 } from '../../../../../shared/workflow/workflow-phase6a-types'
 
 export const CANVAS_PAD_X = 48
-export const CANVAS_PAD_TOP = 36
+export const CANVAS_PAD_TOP = 32
 export const STAGE_GAP_X = 112
-export const STAGE_PAD_X = 18
-export const STAGE_PAD_TOP = 44
-export const STAGE_PAD_BOTTOM = 20
-export const NODE_WIDTH = 280
-export const NODE_BASE_HEIGHT = 126
-export const NODE_GATE_HEIGHT = 192
-export const NODE_GAP_Y = 26
-export const FEEDBACK_BUS_GAP_Y = 58
-export const FEEDBACK_BUS_BOTTOM_PAD = 44
+export const STAGE_PAD_X = 16
+export const STAGE_PAD_TOP = 42
+export const STAGE_PAD_BOTTOM = 16
+export const STAGE_EDIT_FOOTER_HEIGHT = 36
+export const EMPTY_STAGE_BODY_HEIGHT = 82
+export const NODE_WIDTH = 276
+export const NODE_BASE_HEIGHT = 104
+export const NODE_GATE_HEIGHT = 188
+export const NODE_GAP_Y = 20
+export const FEEDBACK_BUS_GAP_Y = 54
+export const FEEDBACK_BUS_BOTTOM_PAD = 42
+export const ADD_STAGE_SLOT_WIDTH = 136
+
+export type BlueprintCanvasViewMode = 'edit' | 'run_live' | 'run_history'
+
+export type BlueprintCanvasLayoutOptions = {
+  viewMode?: BlueprintCanvasViewMode
+  activeWaitingGateIds?: ReadonlySet<string>
+}
 
 export type Point = { x: number; y: number }
 
@@ -27,6 +37,7 @@ export type StageBoxLayout = {
   width: number
   height: number
   isHumanGateStage: boolean
+  isEmpty: boolean
   nodeIds: string[]
 }
 
@@ -84,8 +95,16 @@ export type UnifiedFeedbackBusLayout = {
   maxX: number
   labelX: number
   labelText: string
+  maxLoops: number
   drops: FeedbackDropStem[]
   risers: FeedbackRiserStem[]
+}
+
+export type AddStageSlotLayout = {
+  insertIndex: number
+  x: number
+  y: number
+  kind: 'between' | 'append'
 }
 
 export type BlueprintCanvasLayout = {
@@ -97,10 +116,13 @@ export type BlueprintCanvasLayout = {
   forwardEdges: ForwardEdgeLayout[]
   transitionBadges: StageTransitionBadgeLayout[]
   feedbackBus: UnifiedFeedbackBusLayout | null
+  addStageSlots: AddStageSlotLayout[]
 }
 
-function estimateNodeHeight(node: BlueprintNode): number {
-  return node.nodeKind === 'human_gate' ? NODE_GATE_HEIGHT : NODE_BASE_HEIGHT
+function estimateNodeHeight(node: BlueprintNode, options?: BlueprintCanvasLayoutOptions): number {
+  const isWaitingGate =
+    options?.viewMode !== 'edit' && Boolean(options?.activeWaitingGateIds?.has(node.nodeId))
+  return isWaitingGate ? NODE_GATE_HEIGHT : NODE_BASE_HEIGHT
 }
 
 function buildSmoothCubic(from: Point, to: Point): string {
@@ -158,19 +180,19 @@ function buildFeedbackBus(
   const minX = Math.min(...allXs)
   const maxX = Math.max(...allXs)
   const labelX = (minX + maxX) / 2
-  const maxLoopText =
-    maxLoopsSet.size === 1
-      ? `上限 ${[...maxLoopsSet][0]} 次`
-      : `上限 ${Math.max(...maxLoopsSet)} 次`
-  const targetLabel =
-    risers.length === 1 ? `不通过退回${risers[0].targetTitle}` : '不通过沿红轨退回上游重做'
+  const maxLoops = maxLoopsSet.size === 1 ? [...maxLoopsSet][0]! : Math.max(...maxLoopsSet)
+  const labelText =
+    risers.length === 1
+      ? `驳回退回至「${risers[0]!.targetTitle}」· 最多 ${maxLoops} 次`
+      : `驳回退回 · 最多 ${maxLoops} 次`
 
   return {
     busY,
     minX,
     maxX,
     labelX,
-    labelText: `公共回流主干 · ${targetLabel}（${maxLoopText}）`,
+    labelText,
+    maxLoops,
     drops,
     risers
   }
@@ -178,16 +200,25 @@ function buildFeedbackBus(
 
 /**
  * Deterministic left-to-right auto-layout for restricted blueprint state machines:
- * serial stages, parallel fan-out/fan-in within stages, and one unified bottom red feedback bus.
+ * serial stages, parallel fan-out/fan-in within stages, and one unified bottom feedback return track.
  */
-export function computeBlueprintCanvasLayout(blueprint: WorkflowBlueprint): BlueprintCanvasLayout {
-  const stageWidths = NODE_WIDTH + STAGE_PAD_X * 2
+export function computeBlueprintCanvasLayout(
+  blueprint: WorkflowBlueprint,
+  options: BlueprintCanvasLayoutOptions = {}
+): BlueprintCanvasLayout {
+  const isEditMode = (options.viewMode ?? 'edit') === 'edit'
+  const stageWidth = NODE_WIDTH + STAGE_PAD_X * 2
+  const footerPad = isEditMode ? STAGE_EDIT_FOOTER_HEIGHT : 0
+
   const rawHeights = blueprint.stages.map((stage) => {
+    if (stage.nodes.length === 0) {
+      return STAGE_PAD_TOP + EMPTY_STAGE_BODY_HEIGHT + STAGE_PAD_BOTTOM
+    }
     const nodesHeight = stage.nodes.reduce(
-      (sum, node, idx) => sum + estimateNodeHeight(node) + (idx > 0 ? NODE_GAP_Y : 0),
+      (sum, node, idx) => sum + estimateNodeHeight(node, options) + (idx > 0 ? NODE_GAP_Y : 0),
       0
     )
-    return STAGE_PAD_TOP + Math.max(NODE_BASE_HEIGHT, nodesHeight) + STAGE_PAD_BOTTOM
+    return STAGE_PAD_TOP + Math.max(NODE_BASE_HEIGHT, nodesHeight) + STAGE_PAD_BOTTOM + footerPad
   })
   const maxStageHeight = rawHeights.length > 0 ? Math.max(...rawHeights) : NODE_BASE_HEIGHT + 64
 
@@ -197,7 +228,7 @@ export function computeBlueprintCanvasLayout(blueprint: WorkflowBlueprint): Blue
 
   blueprint.stages.forEach((stage, stageIndex) => {
     const stageHeight = rawHeights[stageIndex] ?? maxStageHeight
-    const stageX = CANVAS_PAD_X + stageIndex * (stageWidths + STAGE_GAP_X)
+    const stageX = CANVAS_PAD_X + stageIndex * (stageWidth + STAGE_GAP_X)
     const stageY = CANVAS_PAD_TOP + Math.round((maxStageHeight - stageHeight) / 2)
     const isHumanGateStage =
       stage.nodes.length > 0 && stage.nodes.every((n) => n.nodeKind === 'human_gate')
@@ -208,15 +239,16 @@ export function computeBlueprintCanvasLayout(blueprint: WorkflowBlueprint): Blue
       title: stage.title,
       x: stageX,
       y: stageY,
-      width: stageWidths,
+      width: stageWidth,
       height: stageHeight,
       isHumanGateStage,
+      isEmpty: stage.nodes.length === 0,
       nodeIds: stage.nodes.map((n) => n.nodeId)
     })
 
     let cursorY = stageY + STAGE_PAD_TOP
     for (const node of stage.nodes) {
-      const height = estimateNodeHeight(node)
+      const height = estimateNodeHeight(node, options)
       const x = stageX + STAGE_PAD_X
       const y = cursorY
       const layout: NodeCardLayout = {
@@ -239,6 +271,7 @@ export function computeBlueprintCanvasLayout(blueprint: WorkflowBlueprint): Blue
 
   const forwardEdges: ForwardEdgeLayout[] = []
   const transitionBadges: StageTransitionBadgeLayout[] = []
+  const addStageSlots: AddStageSlotLayout[] = []
   const centerY = CANVAS_PAD_TOP + maxStageHeight / 2
 
   for (let i = 0; i < stages.length - 1; i += 1) {
@@ -247,13 +280,26 @@ export function computeBlueprintCanvasLayout(blueprint: WorkflowBlueprint): Blue
     const midX = (leftStage.x + leftStage.width + rightStage.x) / 2
     const junction: Point = { x: midX, y: centerY }
 
+    if (isEditMode) {
+      addStageSlots.push({
+        insertIndex: i + 1,
+        x: midX,
+        y: CANVAS_PAD_TOP + 12,
+        kind: 'between'
+      })
+    }
+
+    if (leftStage.nodeIds.length === 0 || rightStage.nodeIds.length === 0) {
+      continue
+    }
+
     transitionBadges.push({
       id: `badge_${i}_${i + 1}`,
       fromStageIndex: i,
       toStageIndex: i + 1,
       x: midX,
       y: centerY,
-      label: '通过'
+      label: '放行'
     })
 
     if (leftStage.nodeIds.length === 1 && rightStage.nodeIds.length === 1) {
@@ -294,13 +340,23 @@ export function computeBlueprintCanvasLayout(blueprint: WorkflowBlueprint): Blue
     }
   }
 
+  const lastStageRight =
+    stages.length > 0 ? Math.max(...stages.map((s) => s.x + s.width)) : CANVAS_PAD_X
+  if (isEditMode && stages.length > 0) {
+    addStageSlots.push({
+      insertIndex: stages.length,
+      x: lastStageRight + 40,
+      y: centerY,
+      kind: 'append'
+    })
+  }
+
   const maxStageBottom =
     stages.length > 0 ? Math.max(...stages.map((s) => s.y + s.height)) : CANVAS_PAD_TOP + 180
   const feedbackBus = buildFeedbackBus(nodes, nodeById, maxStageBottom)
+  const trailingPad = isEditMode && stages.length > 0 ? ADD_STAGE_SLOT_WIDTH + 60 : CANVAS_PAD_X
   const contentRight =
-    stages.length > 0
-      ? Math.max(...stages.map((s) => s.x + s.width)) + CANVAS_PAD_X
-      : CANVAS_PAD_X * 2 + stageWidths
+    stages.length > 0 ? lastStageRight + trailingPad : CANVAS_PAD_X * 2 + stageWidth
   const contentBottom = feedbackBus
     ? feedbackBus.busY + FEEDBACK_BUS_BOTTOM_PAD
     : maxStageBottom + CANVAS_PAD_TOP
@@ -313,6 +369,59 @@ export function computeBlueprintCanvasLayout(blueprint: WorkflowBlueprint): Blue
     nodeById,
     forwardEdges,
     transitionBadges,
-    feedbackBus
+    feedbackBus,
+    addStageSlots
+  }
+}
+
+export function computeCanvasScrollLeftForNode(
+  layout: BlueprintCanvasLayout,
+  nodeId: string,
+  scrollLeft: number,
+  clientWidth: number,
+  pad = 28
+): number | null {
+  const nodeLayout = layout.nodeById[nodeId]
+  if (!nodeLayout || clientWidth <= 0) {
+    return null
+  }
+  const stage = layout.stages[nodeLayout.stageIndex]
+  const targetLeft = Math.max(0, (stage?.x ?? nodeLayout.x) - pad)
+  const targetRight = (stage ? stage.x + stage.width : nodeLayout.x + nodeLayout.width) + pad
+  const viewRight = scrollLeft + clientWidth
+  if (targetRight > viewRight) {
+    const idealLeft = Math.max(0, targetRight - clientWidth)
+    return targetRight - targetLeft <= clientWidth ? idealLeft : Math.min(targetLeft, idealLeft)
+  }
+  if (targetLeft < scrollLeft) {
+    return targetLeft
+  }
+  return null
+}
+
+export function scrollCanvasNodeIntoView(
+  container: HTMLElement,
+  layout: BlueprintCanvasLayout,
+  nodeId: string
+): void {
+  const escaped =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(nodeId)
+      : nodeId.replaceAll('"', '\\"')
+  const cardEl = container.querySelector<HTMLElement>(
+    `[data-testid="blueprint-node-card-${escaped}"]`
+  )
+  if (cardEl && typeof cardEl.scrollIntoView === 'function') {
+    cardEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    return
+  }
+  const nextLeft = computeCanvasScrollLeftForNode(
+    layout,
+    nodeId,
+    container.scrollLeft,
+    container.clientWidth
+  )
+  if (nextLeft !== null) {
+    container.scrollLeft = nextLeft
   }
 }

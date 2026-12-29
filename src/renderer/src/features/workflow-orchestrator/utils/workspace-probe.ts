@@ -103,13 +103,14 @@ export function formatWorkspaceChipText(
 }
 
 const LAST_WORKSPACE_STORAGE_KEY = 'orca.workflow.lastWorkspaceBinding.v1'
+const BLUEPRINT_WORKSPACE_STORAGE_KEY = 'orca.workflow.blueprintWorkspaceBinding.v1'
 
-export function loadLastWorkspaceBinding(): ResolvedWorkspaceBinding | null {
+function loadWorkspaceBindingByKey(storageKey: string): ResolvedWorkspaceBinding | null {
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
       return null
     }
-    const raw = window.localStorage.getItem(LAST_WORKSPACE_STORAGE_KEY)
+    const raw = window.localStorage.getItem(storageKey)
     if (!raw) {
       return null
     }
@@ -138,7 +139,7 @@ export function loadLastWorkspaceBinding(): ResolvedWorkspaceBinding | null {
   }
 }
 
-export function saveLastWorkspaceBinding(binding: ResolvedWorkspaceBinding): void {
+function saveWorkspaceBindingByKey(storageKey: string, binding: ResolvedWorkspaceBinding): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
       return
@@ -152,7 +153,7 @@ export function saveLastWorkspaceBinding(binding: ResolvedWorkspaceBinding): voi
       return
     }
     window.localStorage.setItem(
-      LAST_WORKSPACE_STORAGE_KEY,
+      storageKey,
       JSON.stringify({
         workspacePolicy: binding.workspacePolicy,
         workspaceLabel: binding.workspaceLabel.trim() || basenameOfPath(repoPath),
@@ -165,12 +166,40 @@ export function saveLastWorkspaceBinding(binding: ResolvedWorkspaceBinding): voi
   }
 }
 
-export function clearLastWorkspaceBinding(): void {
+function clearWorkspaceBindingByKey(storageKey: string): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(LAST_WORKSPACE_STORAGE_KEY)
+      window.localStorage.removeItem(storageKey)
     }
   } catch {
     // Ignore storage failures
   }
+}
+
+export function loadLastWorkspaceBinding(): ResolvedWorkspaceBinding | null {
+  return loadWorkspaceBindingByKey(LAST_WORKSPACE_STORAGE_KEY)
+}
+
+export function saveLastWorkspaceBinding(binding: ResolvedWorkspaceBinding): void {
+  saveWorkspaceBindingByKey(LAST_WORKSPACE_STORAGE_KEY, binding)
+}
+
+export function clearLastWorkspaceBinding(): void {
+  clearWorkspaceBindingByKey(LAST_WORKSPACE_STORAGE_KEY)
+}
+
+export function loadBlueprintWorkspaceBinding(): ResolvedWorkspaceBinding | null {
+  return loadWorkspaceBindingByKey(BLUEPRINT_WORKSPACE_STORAGE_KEY)
+}
+
+export function saveBlueprintWorkspaceBinding(binding: ResolvedWorkspaceBinding): void {
+  if (binding.workspacePolicy === 'none' || !binding.repoPath.trim()) {
+    clearWorkspaceBindingByKey(BLUEPRINT_WORKSPACE_STORAGE_KEY)
+    return
+  }
+  saveWorkspaceBindingByKey(BLUEPRINT_WORKSPACE_STORAGE_KEY, binding)
+}
+
+export function clearBlueprintWorkspaceBinding(): void {
+  clearWorkspaceBindingByKey(BLUEPRINT_WORKSPACE_STORAGE_KEY)
 }

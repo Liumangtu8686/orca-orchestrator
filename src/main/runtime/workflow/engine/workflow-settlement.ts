@@ -1,3 +1,8 @@
+import {
+  formatExecutionFailureError,
+  formatFriendlyWorkflowError,
+  resolveFriendlyErrorCode
+} from '#shared/workflow/workflow-error-copy'
 import { collectSuccessfulOutputs } from './workflow-output-collection'
 import { mergeUsageMetrics } from './workflow-usage-metrics'
 import type {
@@ -218,20 +223,7 @@ function applyFailureTransition(
   const prev = latest.status
   latest.status = 'Error'
   latest.workspaceIntegrity = 'unverified_interrupted'
-  const stderrTail = exit.rawStderrTail.trim().slice(-600)
-  const stdoutTail = exit.rawStdoutTail.trim().slice(-600)
-  const failureDetail = stderrTail || stdoutTail
-  latest.lastError = {
-    code: exit.timedOut ? 'PROCESS_TEARDOWN_TIMEOUT' : 'INTERNAL_ERROR',
-    message: exit.silentTimedOut
-      ? '任务长时间无任何输出（疑似假死），已自动中止'
-      : exit.timedOut
-        ? 'Node execution timed out'
-        : spec.cliId === 'shell'
-          ? `命令退出码 ${exit.exitCode}${failureDetail ? `:\n${failureDetail}` : ''}`
-          : `CLI exited with code ${exit.exitCode}: ${exit.rawStderrTail.slice(-300)}`,
-    recoverable: true
-  }
+  latest.lastError = { ...formatExecutionFailureError(exit, spec.cliId), recoverable: true }
   latest.finishedAt = now
   engine.recordStatusTransition(
     latest,
@@ -462,7 +454,7 @@ export async function settleLaunchFailure(
     return
   }
   const rawMsg = error instanceof Error ? error.message : String(error)
-  const code = (/^([A-Z_]+):/.exec(rawMsg)?.[1] ?? 'INTERNAL_ERROR') as WorkflowErrorCode
+  const rawCode = (/^([A-Z_]+):/.exec(rawMsg)?.[1] ?? 'INTERNAL_ERROR') as WorkflowErrorCode
   const emitted: WorkflowEventRecord[] = []
   await engine.withRunLock(runId, () => {
     if (!engine.db.isOpen()) {
@@ -473,15 +465,17 @@ export async function settleLaunchFailure(
     if (!run || !node || node.activeExecutionId !== executionId) {
       return
     }
+    const friendly = formatFriendlyWorkflowError(rawMsg, findNodeSpec(run, nodeId)?.cliId)
+    const code = resolveFriendlyErrorCode(rawCode, friendly) as WorkflowErrorCode
     const now = new Date().toISOString()
     engine.db.transaction(() => {
       const prev = node.status
       node.activeExecutionId = null
       node.status = 'Error'
-      node.lastError = { code, message: rawMsg, recoverable: true }
+      node.lastError = { code, message: friendly.message, recoverable: true }
       node.finishedAt = now
       op.phase = 'failed'
-      op.detail = rawMsg
+      op.detail = friendly.message
       op.updatedAt = now
       engine.db.upsertOperation(op)
       engine.recordStatusTransition(node, prev, 'launch_or_collect_failed', now, emitted)
@@ -495,9 +489,9 @@ export async function settleLaunchFailure(
           cancelled: false,
           authBlocked: false,
           exitProof: 'verified_root_only',
-          assistantSummary: rawMsg,
+          assistantSummary: friendly.message,
           rawStdoutTail: '',
-          rawStderrTail: rawMsg,
+          rawStderrTail: friendly.message,
           nativeSessionId: null,
           usedNativeSession: false,
           usage: { inputTokens: null, outputTokens: null, durationMs: 0 }

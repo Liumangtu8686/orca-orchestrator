@@ -75,7 +75,7 @@ export function BlueprintRunHistoryDrawer({
               className="mb-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#141416] px-3 py-1.5 text-xs text-[#A1A1AA] hover:bg-[#1C1C1F] hover:text-[#F4F4F5]"
             >
               <RotateCcw size={12} aria-hidden />
-              <span>回到纯蓝图待运行视图</span>
+              <span>返回编排视图</span>
             </button>
           ) : null}
 

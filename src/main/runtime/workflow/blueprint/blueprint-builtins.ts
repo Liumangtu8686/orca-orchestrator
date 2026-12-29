@@ -1,7 +1,84 @@
 import type {
   BlueprintNode,
+  WorkflowBlueprint,
   WorkflowBlueprintDefinition
 } from '#shared/workflow/workflow-phase6a-types'
+import type { CliRadarEntry, WorkflowCliId, WorkflowEffort } from '#shared/workflow/workflow-types'
+
+export type ResolvedAiCliTarget = {
+  cliId: Exclude<WorkflowCliId, 'shell' | 'custom'>
+  model: string | null
+  effort: WorkflowEffort
+}
+
+export function pickPreferredInstalledCli(
+  clis: readonly CliRadarEntry[],
+  readonlyRequired = false
+): ResolvedAiCliTarget | null {
+  const installed = clis.filter(
+    (c) => c.adapterRegistered && c.installed && c.id !== 'shell' && c.id !== 'custom'
+  )
+  if (installed.length === 0) {
+    return null
+  }
+  const chosen = readonlyRequired
+    ? (installed.find((c) => c.online && c.capabilities.readonlySupported) ??
+      installed.find((c) => c.capabilities.readonlySupported) ??
+      null)
+    : (installed.find((c) => c.online) ?? installed[0] ?? null)
+  if (!chosen) {
+    return null
+  }
+  const cliId = chosen.id as Exclude<WorkflowCliId, 'shell' | 'custom'>
+  const model = chosen.defaultModel ?? chosen.availableModels[0]?.id ?? null
+  const effort: WorkflowEffort = chosen.supportedEfforts.includes('medium')
+    ? 'medium'
+    : (chosen.supportedEfforts[0] ?? null)
+  return { cliId, model, effort }
+}
+
+/**
+ * Adapts untouched builtin blueprints (including rows already persisted in workflow.sqlite)
+ * so AI nodes referencing an uninstalled CLI automatically fall back to a locally installed one.
+ */
+export function adaptBuiltinBlueprintClis(
+  blueprint: WorkflowBlueprint,
+  clis: readonly CliRadarEntry[]
+): WorkflowBlueprint {
+  if (!blueprint.isBuiltin || clis.length === 0) {
+    return blueprint
+  }
+  const cliById = new Map(clis.map((c) => [c.id, c]))
+  let changed = false
+  const stages = blueprint.stages.map((stage) => {
+    let stageChanged = false
+    const nodes = stage.nodes.map((node) => {
+      if (node.nodeKind !== 'ai' || node.cliId === 'custom') {
+        return node
+      }
+      const entry = cliById.get(node.cliId)
+      if (!entry || entry.installed) {
+        return node
+      }
+      const fallback = pickPreferredInstalledCli(clis, node.readonly)
+      if (!fallback) {
+        return node
+      }
+      stageChanged = true
+      changed = true
+      const normalizedTitle = node.title === 'Codex 独立只读复审' ? 'AI 独立只读复审' : node.title
+      return {
+        ...node,
+        title: normalizedTitle,
+        cliId: fallback.cliId,
+        model: fallback.model,
+        effort: fallback.effort
+      }
+    })
+    return stageChanged ? { ...stage, nodes } : stage
+  })
+  return changed ? { ...blueprint, stages } : blueprint
+}
 
 function ai(
   nodeId: string,
@@ -75,7 +152,7 @@ export const BUILTIN_BLUEPRINTS: (WorkflowBlueprintDefinition & { blueprintId: s
           shell('local_checks', '本地门禁校验', 'implement'),
           ai(
             'independent_review',
-            'Codex 独立只读复审',
+            'AI 独立只读复审',
             '独立复审：{{input.goal}}\n上阶段：{{prev.summary}}',
             true,
             'gpt-6.1-sol',
@@ -86,7 +163,7 @@ export const BUILTIN_BLUEPRINTS: (WorkflowBlueprintDefinition & { blueprintId: s
       {
         stageId: 'stage_approval',
         title: '人工拍板',
-        nodes: [gate('approve_diff', '审阅 Diff 并放行', 'implement')]
+        nodes: [gate('approve_diff', '审阅改动并放行', 'implement')]
       }
     ]
   },

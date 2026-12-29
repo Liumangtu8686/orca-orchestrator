@@ -28,6 +28,10 @@ type ComposerCapsuleProps = {
   submitLabel: string
   submitKind: 'send' | 'start_dag' | 'pause_dag' | 'resume_dag' | 'plan_dag'
   allowEmptySubmit?: boolean
+  disabled?: boolean
+  disabledHint?: string
+  submitShortcut?: 'enter' | 'mod_enter'
+  extraContentSlot?: React.ReactNode
   headerRightSlot?: React.ReactNode
   autonomousModelSlot?: React.ReactNode
   plannerModelSlot?: React.ReactNode
@@ -71,6 +75,10 @@ export function ComposerCapsule({
   submitLabel,
   submitKind,
   allowEmptySubmit = false,
+  disabled = false,
+  disabledHint,
+  submitShortcut,
+  extraContentSlot,
   headerRightSlot,
   autonomousModelSlot,
   plannerModelSlot,
@@ -102,7 +110,7 @@ export function ComposerCapsule({
   const [fileDragActive, setFileDragActive] = useState(false)
 
   const handlePickFiles = async (): Promise<void> => {
-    if (!onAddAttachments) {
+    if (disabled || !onAddAttachments) {
       return
     }
     const picked = await pickLocalAttachments()
@@ -112,12 +120,14 @@ export function ComposerCapsule({
   }
 
   const isExternalFileDrag = (e: React.DragEvent): boolean => {
-    if (!onAddAttachments) {
+    if (disabled || !onAddAttachments) {
       return false
     }
     const types = Array.from(e.dataTransfer?.types ?? [])
     return types.includes('Files') && !types.includes(INTERNAL_ORCH_MIME)
   }
+
+  const effectiveShortcut = submitShortcut ?? (mode === 'single_chat' ? 'enter' : 'mod_enter')
 
   return (
     <div className="shrink-0 px-5 pb-4 pt-2">
@@ -147,7 +157,8 @@ export function ComposerCapsule({
         }}
         className={cn(
           'orca-orch-elevated mx-auto flex w-full max-w-[780px] flex-col gap-2.5 rounded-2xl p-3 transition-colors',
-          fileDragActive && 'border-white/30 bg-[#1A1A1E]'
+          fileDragActive && 'border-white/30 bg-[#1A1A1E]',
+          disabled && 'opacity-55'
         )}
       >
         <div className="flex items-center justify-between gap-2">
@@ -160,6 +171,8 @@ export function ComposerCapsule({
           />
           {headerRightSlot}
         </div>
+
+        {extraContentSlot}
 
         {attachments.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5">
@@ -188,22 +201,33 @@ export function ComposerCapsule({
         <textarea
           rows={2}
           value={value}
+          disabled={disabled}
           data-testid={`${testIdPrefix}-input`}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.keyCode === 229 || planning || submitting) {
+            if (
+              disabled ||
+              e.nativeEvent.isComposing ||
+              e.keyCode === 229 ||
+              planning ||
+              submitting
+            ) {
               return
             }
-            if (mode === 'single_chat' && e.key === 'Enter' && !e.shiftKey) {
+            if (effectiveShortcut === 'enter' && e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
               onSubmit()
-            } else if (mode === 'dag_workflow' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            } else if (
+              effectiveShortcut === 'mod_enter' &&
+              e.key === 'Enter' &&
+              (e.ctrlKey || e.metaKey)
+            ) {
               e.preventDefault()
               onSubmit()
             }
           }}
-          placeholder={placeholder}
-          className="max-h-36 min-h-[44px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none"
+          placeholder={disabled && disabledHint ? disabledHint : placeholder}
+          className="max-h-36 min-h-[44px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none disabled:cursor-not-allowed"
         />
 
         <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -211,9 +235,10 @@ export function ComposerCapsule({
             {onAddAttachments ? (
               <button
                 type="button"
+                disabled={disabled}
                 data-testid={`${testIdPrefix}-attach-btn`}
                 onClick={() => void handlePickFiles()}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-2.5 text-xs text-[#D4D4D8] transition-colors hover:bg-[#232327] hover:text-[#F4F4F5]"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-2.5 text-xs text-[#D4D4D8] transition-colors hover:bg-[#232327] hover:text-[#F4F4F5] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Paperclip size={12} className="text-[#A1A1AA]" aria-hidden />
                 <span>附件</span>
@@ -288,7 +313,7 @@ export function ComposerCapsule({
               {plannerModelSlot}
               <button
                 type="button"
-                disabled={submitting || (!allowEmptySubmit && !value.trim())}
+                disabled={disabled || submitting || (!allowEmptySubmit && !value.trim())}
                 data-testid={`${testIdPrefix}-submit-btn`}
                 onClick={onSubmit}
                 className="orca-orch-cta inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs"

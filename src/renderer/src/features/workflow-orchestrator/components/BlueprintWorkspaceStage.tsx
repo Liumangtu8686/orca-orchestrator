@@ -1,46 +1,46 @@
 import React, { useMemo, useState } from 'react'
-import { cn } from '@/lib/class-names'
-import type { WorkflowRunSnapshot } from '../../../../../shared/workflow/workflow-types'
-import { nodeDetailKey, useWorkflowOrchestratorStore } from '../store/orchestrator-store'
+import type { WorkflowRunListItem } from '../../../../../shared/workflow/workflow-types'
+import { mergeStagesWithEmptySlots } from '../store/orchestrator-blueprint-actions'
+import {
+  nodeDetailKey,
+  useWorkflowOrchestratorStore,
+  withInitialAttachmentRefs
+} from '../store/orchestrator-store'
+import type { DraftAttachment } from '../store/orchestrator-types'
+import { mergeAttachments } from '../utils/attachment-picker'
+import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
+import { DRAFT_BLUEPRINT_ID } from '../utils/blueprint-distill'
 import { BlueprintNodeDrawer } from './BlueprintNodeDrawer'
 import { BlueprintRunHistoryDrawer } from './BlueprintRunHistoryDrawer'
-import { BlueprintRunInputBar } from './BlueprintRunInputBar'
 import { BlueprintStateMachineCanvas } from './BlueprintStateMachineCanvas'
+import { BlueprintWorkspaceHeader } from './BlueprintWorkspaceHeader'
+import {
+  BlueprintGateFocusBar,
+  BlueprintHistoryReplayBar,
+  BlueprintRunningControlBar
+} from './BlueprintWorkspacePanels'
+import { ComposerCapsule } from './ComposerCapsule'
 
-function resolveHeaderStatusPill(snapshot: WorkflowRunSnapshot | null): {
-  text: string
-  dotClass: string
-} {
-  if (!snapshot) {
-    return { text: '就绪 · 等待运行', dotClass: 'bg-[#71717A]' }
-  }
-  const bpState = snapshot.blueprintState
-  if (bpState?.circuitBreaker) {
-    return { text: '已触发打回上限熔断 · 等待人工确认', dotClass: 'orca-orch-vital-warn' }
-  }
-  const hasWaitingGate = snapshot.nodes.some((n) => n.status === 'WaitingApproval')
-  if (hasWaitingGate) {
-    return { text: '停在人工门禁 · 等待拍板', dotClass: 'orca-orch-vital-warn' }
-  }
-  if (snapshot.run.state === 'Running') {
-    const stageNum = Math.min((bpState?.stageIndex ?? 0) + 1, bpState?.blueprint.stages.length ?? 1)
-    return { text: `执行中 · 阶段 ${stageNum}`, dotClass: 'orca-orch-vital-running' }
-  }
-  if (snapshot.run.state === 'Completed') {
-    return { text: '已完成', dotClass: 'bg-[#10B981]' }
-  }
-  if (snapshot.run.state === 'Failed') {
-    return { text: '执行失败', dotClass: 'bg-[#EF4444]' }
-  }
-  if (snapshot.run.state === 'Cancelled') {
-    return { text: '已停止', dotClass: 'bg-[#71717A]' }
-  }
-  return { text: '就绪', dotClass: 'bg-[#71717A]' }
+const EMPTY_BLUEPRINT_RUNS: WorkflowRunListItem[] = []
+
+function isLiveBlueprintRun(item: WorkflowRunListItem): boolean {
+  return (
+    item.state === 'Running' ||
+    (item.waitingApprovalCount ?? 0) > 0 ||
+    (item.waitingGateCount ?? 0) > 0
+  )
 }
 
 export function BlueprintWorkspaceStage(): React.JSX.Element {
+  const groups = useWorkflowOrchestratorStore((s) => s.blueprintGroups)
   const blueprints = useWorkflowOrchestratorStore((s) => s.blueprints)
+  const draftBlueprint = useWorkflowOrchestratorStore((s) => s.draftBlueprint)
   const selectedBlueprintId = useWorkflowOrchestratorStore((s) => s.selectedBlueprintId)
+  const blueprintWorkspaceBinding = useWorkflowOrchestratorStore((s) => s.blueprintWorkspaceBinding)
+  const emptyStagesById = useWorkflowOrchestratorStore((s) => s.blueprintEmptyStagesById)
+  const aiPlanning = useWorkflowOrchestratorStore((s) => s.blueprintAiPlanning)
+  const aiPreview = useWorkflowOrchestratorStore((s) => s.blueprintAiPreview)
+  const autoSaveStatus = useWorkflowOrchestratorStore((s) => s.blueprintAutoSaveStatus)
   const activeRunIdByBp = useWorkflowOrchestratorStore((s) => s.activeBlueprintRunIdByBlueprintId)
   const runsByBp = useWorkflowOrchestratorStore((s) => s.blueprintRunsByBlueprintId)
   const snapshotsByRunId = useWorkflowOrchestratorStore((s) => s.snapshotsByRunId)
@@ -52,108 +52,276 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
   const drawerTab = useWorkflowOrchestratorStore((s) => s.blueprintNodeDrawerTab)
 
   const setHistoryOpen = useWorkflowOrchestratorStore((s) => s.setBlueprintRunHistoryOpen)
+  const setBlueprintWorkspaceBinding = useWorkflowOrchestratorStore(
+    (s) => s.setBlueprintWorkspaceBinding
+  )
   const selectBlueprintRun = useWorkflowOrchestratorStore((s) => s.selectBlueprintRun)
   const openNodeDrawer = useWorkflowOrchestratorStore((s) => s.openBlueprintNodeDrawer)
   const closeNodeDrawer = useWorkflowOrchestratorStore((s) => s.closeBlueprintNodeDrawer)
   const setDrawerTab = useWorkflowOrchestratorStore((s) => s.setBlueprintNodeDrawerTab)
+  const renameBlueprint = useWorkflowOrchestratorStore((s) => s.renameBlueprint)
+  const moveBlueprintGroup = useWorkflowOrchestratorStore((s) => s.moveBlueprintGroup)
+  const addBlueprintNode = useWorkflowOrchestratorStore((s) => s.addBlueprintNode)
+  const addBlueprintStage = useWorkflowOrchestratorStore((s) => s.addBlueprintStage)
+  const renameBlueprintStage = useWorkflowOrchestratorStore((s) => s.renameBlueprintStage)
+  const removeBlueprintNode = useWorkflowOrchestratorStore((s) => s.removeBlueprintNode)
+  const removeBlueprintEmptyStage = useWorkflowOrchestratorStore((s) => s.removeBlueprintEmptyStage)
+  const draftBlueprintWithAi = useWorkflowOrchestratorStore((s) => s.draftBlueprintWithAi)
+  const previewAdjustBlueprintWithAi = useWorkflowOrchestratorStore(
+    (s) => s.previewAdjustBlueprintWithAi
+  )
+  const applyBlueprintAiPreview = useWorkflowOrchestratorStore((s) => s.applyBlueprintAiPreview)
+  const clearBlueprintAiPreview = useWorkflowOrchestratorStore((s) => s.clearBlueprintAiPreview)
+  const cancelBlueprintAiPlan = useWorkflowOrchestratorStore((s) => s.cancelBlueprintAiPlan)
   const updateBlueprintNode = useWorkflowOrchestratorStore((s) => s.updateBlueprintNode)
   const runBlueprint = useWorkflowOrchestratorStore((s) => s.runBlueprint)
   const cancelRun = useWorkflowOrchestratorStore((s) => s.cancelRun)
   const decideBlueprintGate = useWorkflowOrchestratorStore((s) => s.decideBlueprintGate)
+  const startNewBlueprintDraft = useWorkflowOrchestratorStore((s) => s.startNewBlueprintDraft)
 
-  const [inputsByBp, setInputsByBp] = useState<Record<string, Record<string, string>>>({})
+  const [taskTextByBp, setTaskTextByBp] = useState<Record<string, string>>({})
+  const [extraInputsByBp, setExtraInputsByBp] = useState<Record<string, Record<string, string>>>({})
+  const [attachmentsByBp, setAttachmentsByBp] = useState<Record<string, DraftAttachment[]>>({})
 
-  const blueprint = blueprints.find((b) => b.blueprintId === selectedBlueprintId) ?? null
-  const activeRunId = blueprint ? (activeRunIdByBp[blueprint.blueprintId] ?? null) : null
+  const blueprint =
+    selectedBlueprintId === DRAFT_BLUEPRINT_ID
+      ? draftBlueprint
+      : (blueprints.find((b) => b.blueprintId === selectedBlueprintId) ?? null)
+
+  const blueprintId = blueprint?.blueprintId ?? ''
+  const isDraft = blueprintId === DRAFT_BLUEPRINT_ID
+  const activeRunId =
+    blueprint && !isDraft ? (activeRunIdByBp[blueprint.blueprintId] ?? null) : null
   const snapshot = activeRunId ? (snapshotsByRunId[activeRunId]?.snapshot ?? null) : null
-  const blueprintRuns = blueprint ? (runsByBp[blueprint.blueprintId] ?? []) : []
+  const blueprintRuns =
+    blueprint && !isDraft
+      ? (runsByBp[blueprint.blueprintId] ?? EMPTY_BLUEPRINT_RUNS)
+      : EMPTY_BLUEPRINT_RUNS
 
-  const formValues = useMemo(() => {
+  const liveRunItem = useMemo(
+    () => blueprintRuns.find((r) => isLiveBlueprintRun(r)) ?? null,
+    [blueprintRuns]
+  )
+
+  const viewMode: BlueprintCanvasViewMode = useMemo(() => {
+    if (!snapshot) {
+      return 'edit'
+    }
+    const isTerminal =
+      snapshot.run.state === 'Completed' ||
+      snapshot.run.state === 'Failed' ||
+      snapshot.run.state === 'Cancelled' ||
+      snapshot.run.state === 'Blocked'
+    const hasWaiting = snapshot.nodes.some((n) => n.status === 'WaitingApproval')
+    return isTerminal && !hasWaiting ? 'run_history' : 'run_live'
+  }, [snapshot])
+
+  const displayBlueprint = useMemo(() => {
     if (!blueprint) {
-      return {}
+      return null
     }
-    const existing = inputsByBp[blueprint.blueprintId] ?? {}
-    const merged: Record<string, string> = {}
-    for (const field of blueprint.inputs) {
-      merged[field.key] = existing[field.key] ?? field.defaultValue ?? ''
+    if (viewMode !== 'edit') {
+      return blueprint
     }
-    return merged
-  }, [blueprint, inputsByBp])
+    const emptySlots = emptyStagesById[blueprint.blueprintId]
+    if (!emptySlots || emptySlots.length === 0) {
+      return blueprint
+    }
+    return { ...blueprint, stages: mergeStagesWithEmptySlots(blueprint.stages, emptySlots) }
+  }, [blueprint, emptyStagesById, viewMode])
 
-  if (!blueprint) {
+  const waitingGateNodes = useMemo(() => {
+    if (viewMode !== 'run_live' || !snapshot || !blueprint) {
+      return []
+    }
+    const bp = snapshot.blueprintState?.blueprint ?? blueprint
+    const nodeById = new Map(bp.stages.flatMap((s) => s.nodes.map((n) => [n.nodeId, n])))
+    return snapshot.nodes
+      .filter((r) => r.status === 'WaitingApproval' && r.approvalPhase === null)
+      .map((r) => ({ runtime: r, node: nodeById.get(r.nodeId) }))
+      .filter(
+        (item): item is { runtime: typeof item.runtime; node: NonNullable<typeof item.node> } =>
+          Boolean(item.node)
+      )
+  }, [viewMode, snapshot, blueprint])
+
+  if (!blueprint || !displayBlueprint) {
     return (
       <div
         data-testid="blueprint-workspace-empty"
-        className="orca-blueprint-dot-grid flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center text-xs text-[#71717A]"
+        className="orca-blueprint-dot-grid flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs text-[#71717A]"
       >
         <div className="text-sm font-medium text-[#D4D4D8]">请选择或新建一个工作模式</div>
-        <div className="mt-1">选中左侧任意工作模式后，将自动展示状态机画布与实时推进面板</div>
+        <div className="max-w-sm">
+          选中左侧任意工作模式进入编排画布，或直接新建空白工作模式让 AI 帮你起草
+        </div>
+        <button
+          type="button"
+          data-testid="blueprint-empty-create-btn"
+          onClick={() => startNewBlueprintDraft()}
+          className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#10B981] px-3.5 text-xs font-semibold text-[#052E20] transition-colors hover:bg-[#34D399]"
+        >
+          <span>新建工作模式</span>
+        </button>
       </div>
     )
   }
 
-  const effectiveBp = snapshot?.blueprintState?.blueprint ?? blueprint
-  const selectedNodeEntry = selectedNodeId
-    ? (() => {
-        for (let i = 0; i < effectiveBp.stages.length; i += 1) {
-          const found = effectiveBp.stages[i]!.nodes.find((n) => n.nodeId === selectedNodeId)
-          if (found) {
-            return { node: found, stageIndex: i }
-          }
-        }
-        return null
-      })()
-    : null
+  const effectiveBp =
+    viewMode !== 'edit' && snapshot?.blueprintState?.blueprint
+      ? snapshot.blueprintState.blueprint
+      : displayBlueprint
 
-  const pill = resolveHeaderStatusPill(snapshot)
-  const isRunning = snapshot?.run.state === 'Running'
-  const submittingRun = Boolean(inFlightActions[`bp_run:${blueprint.blueprintId}`])
-  const savingNode = Boolean(inFlightActions[`bp_update:${blueprint.blueprintId}`])
-
-  const handleRun = (): void => {
-    const dirField = blueprint.inputs.find((f) => f.kind === 'directory')
-    const dirValue = dirField ? formValues[dirField.key] : undefined
-    void runBlueprint(blueprint.blueprintId, formValues, dirValue)
+  const findNodeEntry = (bp: typeof effectiveBp) => {
+    if (!selectedNodeId) {
+      return null
+    }
+    for (let i = 0; i < bp.stages.length; i += 1) {
+      const found = bp.stages[i]!.nodes.find((n) => n.nodeId === selectedNodeId)
+      if (found) {
+        return { node: found, stageIndex: i, stageId: bp.stages[i]!.stageId }
+      }
+    }
+    return null
   }
+  const selectedNodeEntry = findNodeEntry(effectiveBp)
+  const catalogNodeEntry = findNodeEntry(blueprint)
+
+  const isEmptyCanvas = blueprint.stages.length === 0
+  const totalCatalogNodes = blueprint.stages.reduce((sum, s) => sum + s.nodes.length, 0)
+  const submittingRun = Boolean(inFlightActions[`bp_run:${blueprint.blueprintId}`])
+  const taskText = taskTextByBp[blueprint.blueprintId] ?? ''
+  const attachments = attachmentsByBp[blueprint.blueprintId] ?? []
+  const extraInputs = extraInputsByBp[blueprint.blueprintId] ?? {}
+
+  const primaryInputField =
+    blueprint.inputs.find((f) => f.key === 'goal') ??
+    blueprint.inputs.find((f) => f.kind !== 'directory') ??
+    null
+  const extraNonDirectoryFields = blueprint.inputs.filter(
+    (f) => f.kind !== 'directory' && f.key !== primaryInputField?.key
+  )
+
+  const handleDispatchRun = async (): Promise<void> => {
+    if (isEmptyCanvas || submittingRun) {
+      return
+    }
+    const trimmed = taskText.trim()
+    if (!trimmed && primaryInputField?.required) {
+      return
+    }
+    const nextInputs: Record<string, string> = {}
+    const repoPath =
+      blueprintWorkspaceBinding.workspacePolicy !== 'none' &&
+      blueprintWorkspaceBinding.repoPath.trim()
+        ? blueprintWorkspaceBinding.repoPath.trim()
+        : null
+
+    for (const field of blueprint.inputs) {
+      if (field.kind === 'directory') {
+        nextInputs[field.key] = repoPath ?? ''
+      } else if (primaryInputField && field.key === primaryInputField.key) {
+        nextInputs[field.key] = withInitialAttachmentRefs(trimmed, attachments)
+      } else {
+        nextInputs[field.key] = extraInputs[field.key] ?? field.defaultValue ?? ''
+      }
+    }
+    const ok = await runBlueprint(blueprint.blueprintId, nextInputs, repoPath)
+    if (ok) {
+      setTaskTextByBp((prev) => ({ ...prev, [blueprint.blueprintId]: '' }))
+      setAttachmentsByBp((prev) => ({ ...prev, [blueprint.blueprintId]: [] }))
+    }
+  }
+
+  const handleRerunHistory = (): void => {
+    if (!snapshot || isDraft || submittingRun) {
+      return
+    }
+    const prevInputs = snapshot.blueprintState?.inputs ?? {}
+    const nextInputs: Record<string, string> = {}
+    const prevRepo = snapshot.run.repoPath?.trim() || null
+    let missingRequired = false
+    for (const field of blueprint.inputs) {
+      if (field.kind === 'directory') {
+        nextInputs[field.key] = prevRepo ?? prevInputs[field.key] ?? ''
+      } else {
+        const val = prevInputs[field.key] ?? field.defaultValue ?? ''
+        nextInputs[field.key] = val
+        if (field.required && !val.trim()) {
+          missingRequired = true
+        }
+      }
+    }
+    if (missingRequired) {
+      void selectBlueprintRun(blueprint.blueprintId, null)
+      return
+    }
+    void runBlueprint(blueprint.blueprintId, nextInputs, prevRepo)
+  }
+
+  const isAiAdjusting = Boolean(
+    aiPlanning && aiPlanning.kind === 'adjust' && aiPlanning.blueprintId === blueprint.blueprintId
+  )
+  const isAiDrafting = Boolean(
+    aiPlanning && aiPlanning.kind === 'draft' && aiPlanning.blueprintId === DRAFT_BLUEPRINT_ID
+  )
+  const activePreview =
+    aiPreview && aiPreview.blueprintId === blueprint.blueprintId ? aiPreview : null
 
   return (
     <section
       data-testid="blueprint-workspace-stage"
+      data-view-mode={viewMode}
       className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0A0A0B]"
     >
-      {/* Top Sub-Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0F0F11]/90 px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <h1 className="truncate text-[13.5px] font-semibold text-[#F4F4F5]">{blueprint.name}</h1>
-          <span
-            data-testid="blueprint-steward-banner"
-            className="hidden shrink-0 items-center rounded-full border border-[#38BDF8]/30 bg-[#122230] px-2.5 py-0.5 text-[11px] font-medium text-[#7DD3FC] sm:inline-flex"
-          >
-            流程管家 · 仅盯盘推进与汇报（不改流）
-          </span>
-        </div>
+      <BlueprintWorkspaceHeader
+        blueprint={blueprint}
+        groups={groups}
+        viewMode={viewMode}
+        isDraft={isDraft}
+        isEmptyCanvas={isEmptyCanvas}
+        autoSaveStatus={autoSaveStatus}
+        liveRunItem={liveRunItem}
+        snapshot={snapshot}
+        isAiAdjusting={isAiAdjusting}
+        activePreview={activePreview}
+        onRenameBlueprint={(name) => void renameBlueprint(blueprint.blueprintId, name)}
+        onMoveGroup={(groupId) => void moveBlueprintGroup(blueprint.blueprintId, groupId)}
+        onEnterLiveRun={(runId) => void selectBlueprintRun(blueprint.blueprintId, runId)}
+        onBackToEdit={() => void selectBlueprintRun(blueprint.blueprintId, null)}
+        onPreviewAiAdjust={(prompt) =>
+          void previewAdjustBlueprintWithAi(blueprint.blueprintId, prompt)
+        }
+        onCancelAiPlan={() => void cancelBlueprintAiPlan()}
+        onDiscardPreview={clearBlueprintAiPreview}
+        onApplyPreview={applyBlueprintAiPreview}
+      />
 
-        <div className="flex shrink-0 items-center gap-2">
-          <span
-            data-testid="blueprint-header-status-pill"
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#141416] px-2.5 py-1 text-[11px] font-medium text-[#D4D4D8]"
-          >
-            <span className={cn('h-1.5 w-1.5 rounded-full', pill.dotClass)} />
-            <span>{pill.text}</span>
-          </span>
-        </div>
-      </div>
-
-      {/* Main Canvas + Optional Right Node Dual-Tab Drawer */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="orca-blueprint-dot-grid relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <BlueprintStateMachineCanvas
-            blueprint={blueprint}
-            snapshot={snapshot}
+            blueprint={displayBlueprint}
+            snapshot={viewMode === 'edit' ? null : snapshot}
+            viewMode={viewMode}
+            clis={clis}
             nodeDetailsByKey={nodeDetailsByKey}
             selectedNodeId={selectedNodeId}
             inFlightActions={inFlightActions}
+            aiDraftPlanning={isAiDrafting}
+            onDraftWithAi={(instruction) => void draftBlueprintWithAi(instruction)}
+            onCancelAiDraft={() => void cancelBlueprintAiPlan()}
             onSelectNode={(nodeId) => openNodeDrawer(nodeId)}
+            onAddNode={(stageId) => void addBlueprintNode(blueprint.blueprintId, stageId)}
+            onAddStage={(insertIndex) => void addBlueprintStage(blueprint.blueprintId, insertIndex)}
+            onRenameStage={(stageId, title) =>
+              void renameBlueprintStage(blueprint.blueprintId, stageId, title)
+            }
+            onDeleteNode={(stageId, nodeId) =>
+              void removeBlueprintNode(blueprint.blueprintId, stageId, nodeId)
+            }
+            onDeleteEmptyStage={(stageId) =>
+              removeBlueprintEmptyStage(blueprint.blueprintId, stageId)
+            }
             onDecideGate={(nodeId, decision, comment) => {
               if (snapshot) {
                 void decideBlueprintGate(snapshot.run.runId, nodeId, decision, comment)
@@ -161,45 +329,136 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
             }}
           />
 
-          <BlueprintRunInputBar
-            blueprint={blueprint}
-            values={formValues}
-            onChangeValue={(key, val) =>
-              setInputsByBp((prev) => ({
-                ...prev,
-                [blueprint.blueprintId]: { ...prev[blueprint.blueprintId], [key]: val }
-              }))
-            }
-            onRun={handleRun}
-            onCancel={snapshot ? () => void cancelRun(snapshot.run.runId) : undefined}
-            running={isRunning}
-            submitting={submittingRun}
-          />
+          {viewMode === 'edit' ? (
+            <ComposerCapsule
+              mode="dag_workflow"
+              submitShortcut="enter"
+              testIdPrefix="blueprint-composer"
+              disabled={isEmptyCanvas}
+              disabledHint="先生成或添加一个节点即可派发任务"
+              value={taskText}
+              onChange={(val) =>
+                setTaskTextByBp((prev) => ({ ...prev, [blueprint.blueprintId]: val }))
+              }
+              onSubmit={() => void handleDispatchRun()}
+              submitting={submittingRun}
+              placeholder="输入本次任务需求，按上方流程运行…"
+              submitLabel={submittingRun ? '启动中…' : '运行流程'}
+              submitKind="start_dag"
+              allowEmptySubmit={!primaryInputField?.required}
+              workspacePolicy={blueprintWorkspaceBinding.workspacePolicy}
+              workspaceLabel={blueprintWorkspaceBinding.workspaceLabel}
+              repoPath={blueprintWorkspaceBinding.repoPath}
+              onWorkspaceChange={setBlueprintWorkspaceBinding}
+              attachments={attachments}
+              onAddAttachments={(items) =>
+                setAttachmentsByBp((prev) => ({
+                  ...prev,
+                  [blueprint.blueprintId]: mergeAttachments(
+                    prev[blueprint.blueprintId] ?? [],
+                    items
+                  )
+                }))
+              }
+              onRemoveAttachment={(path) =>
+                setAttachmentsByBp((prev) => ({
+                  ...prev,
+                  [blueprint.blueprintId]: (prev[blueprint.blueprintId] ?? []).filter(
+                    (a) => a.sourcePath !== path
+                  )
+                }))
+              }
+              extraContentSlot={
+                extraNonDirectoryFields.length > 0 && !isEmptyCanvas ? (
+                  <div className="flex flex-wrap gap-2">
+                    {extraNonDirectoryFields.map((field) => (
+                      <label key={field.key} className="flex min-w-[180px] flex-1 flex-col gap-0.5">
+                        <span className="text-[10.5px] text-[#71717A]">{field.label}</span>
+                        <input
+                          type="text"
+                          data-testid={`blueprint-extra-input-${field.key}`}
+                          value={extraInputs[field.key] ?? field.defaultValue ?? ''}
+                          onChange={(e) =>
+                            setExtraInputsByBp((prev) => ({
+                              ...prev,
+                              [blueprint.blueprintId]: {
+                                ...prev[blueprint.blueprintId],
+                                [field.key]: e.target.value
+                              }
+                            }))
+                          }
+                          placeholder={field.placeholder ?? `填写${field.label}…`}
+                          className="h-7 rounded-md border border-white/[0.08] bg-[#0B0B0D] px-2 text-xs text-[#F4F4F5] placeholder:text-[#52525B] focus:border-[#10B981]/60 focus:outline-none"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                ) : undefined
+              }
+            />
+          ) : viewMode === 'run_live' && waitingGateNodes.length > 0 && snapshot ? (
+            <BlueprintGateFocusBar
+              snapshot={snapshot}
+              waitingGateNodes={waitingGateNodes}
+              selectedNodeId={selectedNodeId}
+              inFlightActions={inFlightActions}
+              onDecideGate={(runId, nodeId, decision, comment) =>
+                decideBlueprintGate(runId, nodeId, decision, comment)
+              }
+            />
+          ) : viewMode === 'run_live' && snapshot ? (
+            <BlueprintRunningControlBar
+              onCancel={() => void cancelRun(snapshot.run.runId)}
+              onBackToEdit={() => void selectBlueprintRun(blueprint.blueprintId, null)}
+            />
+          ) : (
+            <BlueprintHistoryReplayBar
+              runTitle={snapshot?.run.title ?? blueprint.name}
+              submitting={submittingRun}
+              onBackToEdit={() => void selectBlueprintRun(blueprint.blueprintId, null)}
+              onRerun={handleRerunHistory}
+            />
+          )}
         </div>
 
         {selectedNodeEntry ? (
           <BlueprintNodeDrawer
             blueprint={blueprint}
-            node={selectedNodeEntry.node}
-            stageIndex={selectedNodeEntry.stageIndex}
+            node={catalogNodeEntry?.node ?? selectedNodeEntry.node}
+            stageIndex={catalogNodeEntry?.stageIndex ?? selectedNodeEntry.stageIndex}
+            viewMode={viewMode}
             tab={drawerTab}
             onTabChange={setDrawerTab}
             onClose={closeNodeDrawer}
-            snapshot={snapshot}
-            runtime={snapshot?.nodes.find((n) => n.nodeId === selectedNodeEntry.node.nodeId)}
+            snapshot={viewMode === 'edit' ? null : snapshot}
+            runtime={
+              viewMode === 'edit'
+                ? undefined
+                : snapshot?.nodes.find((n) => n.nodeId === selectedNodeEntry.node.nodeId)
+            }
             detail={
-              snapshot
+              viewMode !== 'edit' && snapshot
                 ? nodeDetailsByKey[nodeDetailKey(snapshot.run.runId, selectedNodeEntry.node.nodeId)]
                 : undefined
             }
             clis={clis}
-            saving={savingNode}
+            autoSaveStatus={autoSaveStatus}
+            canDelete={viewMode === 'edit' && totalCatalogNodes > 1 && Boolean(catalogNodeEntry)}
             onSaveNode={(updatedNode) => updateBlueprintNode(blueprint.blueprintId, updatedNode)}
+            onDeleteNode={() => {
+              if (catalogNodeEntry) {
+                void removeBlueprintNode(
+                  blueprint.blueprintId,
+                  catalogNodeEntry.stageId,
+                  catalogNodeEntry.node.nodeId
+                )
+              }
+            }}
           />
         ) : null}
       </div>
 
-      {historyOpen ? (
+      {historyOpen && !isDraft ? (
         <BlueprintRunHistoryDrawer
           blueprintName={blueprint.name}
           runs={blueprintRuns}

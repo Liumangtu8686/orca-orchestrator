@@ -6,6 +6,8 @@ import type {
   WorkspacePolicy
 } from './workflow-types'
 
+export const UNGROUPED_BLUEPRINT_GROUP_ID = 'group_ungrouped' as const
+
 export type WorkflowRunScope = 'solo_chat' | 'blueprint' | 'all'
 export type BlueprintInput = {
   key: string

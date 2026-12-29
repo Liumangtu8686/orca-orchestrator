@@ -80,8 +80,12 @@ export class WorkflowControlService {
     radar?: CliRadarService,
     autonomousOpts?: AutonomousCoordinatorOptions
   ) {
-    this.blueprints = new WorkflowBlueprintService(engine, (runId) => this.readSnapshot(runId))
     this.radar = radar ?? new CliRadarService(engine.adapters)
+    this.blueprints = new WorkflowBlueprintService(
+      engine,
+      (runId) => this.readSnapshot(runId),
+      this.radar
+    )
     this.planner = new WorkflowDraftPlanner(
       engine.adapters,
       this.radar,
