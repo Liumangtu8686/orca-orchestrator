@@ -10,9 +10,11 @@ import {
   previewScrollTarget,
   resolveMediaDirectory,
   resolvePreviewDirectory,
+  resolvePreviewPlacement,
   sortDiffFiles,
   visibleDiffFileCount
 } from './artifact-preview-policy'
+import { pinUnpersistedArtifact } from './artifact-preview-staging'
 import {
   projectNodeArtifacts,
   type TypedArtifact
@@ -23,6 +25,91 @@ function line(kind: 'add' | 'del' | 'context', content: string) {
 }
 
 describe('artifact preview policy', () => {
+  it('points an unpersisted sandbox preview at the real staging directory', () => {
+    const running = resolvePreviewPlacement({
+      status: 'Running',
+      targetDir: 'D:\\promoted',
+      sandboxDir: 'C:\\sandbox\\media',
+      repoPath: 'D:\\repo',
+      promoted: false
+    })
+    expect(running).toEqual({ directory: 'C:\\sandbox\\media', unpersisted: true })
+    const failed = resolvePreviewPlacement({
+      status: 'Error',
+      targetDir: 'D:\\promoted',
+      sandboxDir: 'C:\\sandbox\\media',
+      repoPath: 'D:\\repo',
+      promoted: false
+    })
+    expect(failed.directory).toBe('C:\\sandbox\\media')
+    expect(failed.unpersisted).toBe(true)
+    const promoted = resolvePreviewPlacement({
+      status: 'Done',
+      targetDir: 'D:\\promoted',
+      sandboxDir: 'C:\\sandbox\\media',
+      repoPath: 'D:\\repo',
+      promoted: true
+    })
+    expect(promoted).toEqual({ directory: 'D:\\promoted', unpersisted: false })
+    const staging = 'D:\\.orca-wf-stage\\run_gate\\draw-a1'
+    const beforeRelease = {
+      status: 'Done' as const,
+      targetDir: 'D:\\test-media',
+      sandboxDir: staging,
+      repoPath: 'D:\\test-media',
+      promoted: false
+    }
+    expect(resolvePreviewPlacement({ ...beforeRelease, phase: 'RUNNING' })).toEqual({
+      directory: staging,
+      unpersisted: true
+    })
+    expect(resolvePreviewPlacement({ ...beforeRelease, phase: 'WAITING_GATE' })).toEqual({
+      directory: staging,
+      unpersisted: true
+    })
+    expect(
+      resolvePreviewPlacement({ ...beforeRelease, phase: 'COMPLETED', promoted: true })
+    ).toEqual({ directory: 'D:\\test-media', unpersisted: false })
+    const staged = pinUnpersistedArtifact(
+      {
+        id: 'pose',
+        kind: 'image' as const,
+        name: 'window_pose.jpg',
+        path: 'D:\\test-media\\window_pose.jpg',
+        relativePath: 'window_pose.jpg',
+        mime: 'image/jpeg',
+        summary: '',
+        metadata: {},
+        sourceNodeId: 'draw',
+        sourceNodeTitle: '出图'
+      },
+      staging
+    )
+    expect(planArtifactMediaSource(staged, staging)).toEqual({
+      kind: 'grant',
+      filePath: `${staging}\\window_pose.jpg`
+    })
+    expect(
+      planArtifactMediaSource(
+        {
+          path: 'window_pose.jpg',
+          relativePath: 'window_pose.jpg',
+          name: 'window_pose.jpg',
+          mime: 'image/jpeg'
+        },
+        'D:\\test-media'
+      )
+    ).toEqual({ kind: 'grant', filePath: 'D:\\test-media\\window_pose.jpg' })
+    expect(
+      resolvePreviewDirectory({
+        live: false,
+        targetDir: 'D:\\promoted',
+        sandboxDir: 'C:\\sandbox\\media',
+        repoPath: 'D:\\repo'
+      })
+    ).toBe('D:\\promoted')
+  })
+
   it('resets preview scroll for completed nodes and history replay', () => {
     expect(previewScrollTarget({ live: true, historyReplay: false, stickToBottom: true })).toBe(
       'bottom'

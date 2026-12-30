@@ -30,7 +30,7 @@ function splitBinaryPair(body: string): [string, string] | null {
   return null
 }
 
-/** `Binary files /dev/null and b/demo_cover.png differ` → workspace-relative paths. */
+/** `Binary files /dev/null and b/image.png differ` → workspace-relative paths. */
 export function parseBinaryDifferLine(line: string): { oldPath: string; newPath: string } | null {
   const prefix = 'Binary files '
   const suffix = ' differ'

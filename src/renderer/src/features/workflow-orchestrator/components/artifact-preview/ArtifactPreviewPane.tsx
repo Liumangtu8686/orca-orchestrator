@@ -9,6 +9,7 @@ import {
   hasVisibleAssetPreview,
   previewScrollTarget
 } from '../../utils/artifact-preview-policy'
+import { pinUnpersistedArtifact } from '../../utils/artifact-preview-staging'
 import { ArtifactAssetStack } from './ArtifactAssetStack'
 import {
   ArtifactReviewDialog,
@@ -32,7 +33,8 @@ export function ArtifactPreviewPane({
   live,
   historyReplay,
   testId,
-  pulse
+  pulse,
+  unpersisted = false
 }: {
   nodeId: string
   title: string
@@ -47,10 +49,15 @@ export function ArtifactPreviewPane({
   historyReplay: boolean
   testId: string
   pulse: string | null
+  unpersisted?: boolean
 }): React.JSX.Element {
   const readDir = mediaDir || outputDir
+  const shownArtifacts =
+    unpersisted && readDir
+      ? artifacts.map((item) => pinUnpersistedArtifact(item, readDir))
+      : artifacts
   const reviewDiff = augmentDiffWithChangedFiles(diffContent, changedFiles)
-  const tangible = hasVisibleAssetPreview(artifacts, reviewDiff)
+  const tangible = hasVisibleAssetPreview(shownArtifacts, reviewDiff)
   const [panel, setPanel] = useState<PreviewPanel>('assets')
   const [reader, setReader] = useState<ReaderState | null>(null)
   const [copied, setCopied] = useState(false)
@@ -111,6 +118,14 @@ export function ArtifactPreviewPane({
       <div className="flex items-center gap-2 text-[11px]">
         {outputDir ? (
           <>
+            {unpersisted ? (
+              <span
+                data-testid="blueprint-staging-badge"
+                className="shrink-0 rounded-full bg-[#F59E0B]/15 px-2 py-0.5 text-[10px] font-medium text-[#FCD34D]"
+              >
+                暂存预览 · 未落盘
+              </span>
+            ) : null}
             <span
               data-testid="blueprint-output-dir"
               title={outputDir}
@@ -185,7 +200,7 @@ export function ArtifactPreviewPane({
           {showAssets ? (
             <ArtifactAssetStack
               variant="narrow"
-              artifacts={artifacts}
+              artifacts={shownArtifacts}
               diffContent={reviewDiff}
               baseDir={readDir}
               onOpenWideDiff={() => openReader('diff')}
@@ -208,7 +223,7 @@ export function ArtifactPreviewPane({
           title={title}
           body={body}
           diffContent={reviewDiff}
-          artifacts={artifacts}
+          artifacts={shownArtifacts}
           baseDir={readDir}
           panel={panel}
           onPanel={setPanel}

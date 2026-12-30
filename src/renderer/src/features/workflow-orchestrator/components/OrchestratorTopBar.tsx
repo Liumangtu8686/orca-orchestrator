@@ -4,6 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/class-names'
 import { useWorkflowOrchestratorStore } from '../store/orchestrator-store'
 import type { WorkbenchMode } from '../store/orchestrator-types'
+import { aggregateSessions } from '../../../../../shared/workflow/session-model'
 import { DRAFT_BLUEPRINT_ID } from '../utils/blueprint-distill'
 
 export function OrchestratorTopBar(): React.JSX.Element {
@@ -11,7 +12,9 @@ export function OrchestratorTopBar(): React.JSX.Element {
   const setWorkbenchMode = useWorkflowOrchestratorStore((s) => s.setWorkbenchMode)
   const selectedBlueprintId = useWorkflowOrchestratorStore((s) => s.selectedBlueprintId)
   const blueprintRunCount = useWorkflowOrchestratorStore((s) =>
-    s.selectedBlueprintId ? (s.blueprintRunsByBlueprintId[s.selectedBlueprintId]?.length ?? 0) : 0
+    s.selectedBlueprintId
+      ? aggregateSessions(s.blueprintRunsByBlueprintId[s.selectedBlueprintId] ?? []).length
+      : 0
   )
   const historyOpen = useWorkflowOrchestratorStore((s) => s.blueprintRunHistoryOpen)
   const setHistoryOpen = useWorkflowOrchestratorStore((s) => s.setBlueprintRunHistoryOpen)

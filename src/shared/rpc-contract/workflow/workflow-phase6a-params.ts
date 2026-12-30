@@ -50,13 +50,20 @@ export const WorkflowBlueprintDeleteParams = lazyZodSchema(() =>
   z.strictObject({ blueprintId: BlueprintIdSchema })
 )
 export const WorkflowBlueprintRunParams = lazyZodSchema(() =>
-  z.strictObject({
-    blueprintId: BlueprintIdSchema,
-    inputs: z.record(z.string().max(64), z.string().max(16384)),
-    repoPath: z.string().max(4096).nullable().optional(),
-    title: z.string().trim().min(1).max(120).optional(),
-    idempotencyKey: key
-  })
+  z
+    .strictObject({
+      blueprintId: BlueprintIdSchema,
+      inputs: z.record(z.string().max(64), z.string().max(16384)),
+      repoPath: z.string().max(4096).nullable().optional(),
+      title: z.string().trim().min(1).max(120).optional(),
+      idempotencyKey: key,
+      continueFromRunId: runId.optional(),
+      replyToRunId: runId.optional()
+    })
+    .refine(
+      (value) => !(value.continueFromRunId && value.replyToRunId),
+      'Choose one session action'
+    )
 )
 export const WorkflowBlueprintListRunsParams = lazyZodSchema(() =>
   z.strictObject({

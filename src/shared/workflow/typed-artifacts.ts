@@ -1,6 +1,7 @@
 /** Lightweight typed artifacts shared by canvas cards, edge handoff, and the live drawer. */
 
 import { absorbBinaryMediaChanges } from './project-binary-media'
+import { isReviewVerdictLine, parseReviewVerdict } from './session-model'
 
 export const TYPED_ARTIFACT_KINDS = [
   'text',
@@ -293,23 +294,15 @@ export function summarizeArtifactCapsules(artifacts: readonly TypedArtifact[]): 
   return capsules
 }
 
-export function extractVerdict(text: string): 'PASS' | 'REJECT' | null {
-  const match = /VERDICT:\s*(PASS|REJECT)\b/i.exec(text)
-  const token = match?.[1]?.toUpperCase()
-  if (token === 'REJECT') {
-    return 'REJECT'
-  }
-  if (token === 'PASS') {
-    return 'PASS'
-  }
-  return null
+export function extractVerdict(text: string): 'PASS' | 'NEEDS_INPUT' | 'REJECT' | null {
+  return parseReviewVerdict(text)?.kind ?? null
 }
 
 export function highSignalSummary(text: string): string {
   const lines: string[] = []
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim()
-    if (!line || /^VERDICT:\s*(PASS|REJECT)\b/i.test(line)) {
+    if (!line || isReviewVerdictLine(line)) {
       continue
     }
     lines.push(line)

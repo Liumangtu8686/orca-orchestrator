@@ -1,10 +1,10 @@
 import React from 'react'
 import {
-  foldLiveStreamText,
   isLiveAttemptStatus,
   liveRoundLabel,
   resolveAttemptDurationMs
 } from '../../../../../shared/workflow/blueprint-live-attempt'
+import { projectExecutionView } from '../../../../../shared/workflow/execution-display'
 import {
   stripCliStartupNoise,
   stripCliStartupNoiseChunks
@@ -31,6 +31,7 @@ import type {
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
 import { cliDisplayName, formatDurationMs } from './status-helpers'
 import { useLiveClock } from './use-live-clock'
+import { useStepActivity } from './use-step-activity'
 
 const EMPTY_CHUNKS: readonly string[] = []
 
@@ -129,20 +130,34 @@ export function BlueprintNodeCard({
     node.cliId !== 'custom' &&
     clis?.some((c) => c.id === node.cliId && !c.installed)
   )
-  const liveText = liveAttempt ? foldLiveStreamText(stripCliStartupNoiseChunks(liveChunks)) : ''
-  const rawSummary = !isEditMode
-    ? runtime?.status === 'Error'
+  const visibleChunks = stripCliStartupNoiseChunks(liveChunks)
+  const cardRunning = Boolean(liveAttempt && runtime?.status === 'Running')
+  const step = useStepActivity(visibleChunks, cardRunning, nowMs)
+  const storedSummary = !isEditMode
+    ? (detail?.manifest?.summary ?? latestAttempt?.summary ?? '')
+    : ''
+  const errorText =
+    !isEditMode && runtime?.status === 'Error'
       ? node.nodeKind === 'ai'
         ? formatFriendlyWorkflowError(
-            runtime.lastError?.message ?? latestAttempt?.summary ?? '执行未通过',
+            runtime.lastError?.message ?? storedSummary ?? '执行未通过',
             node.cliId
           ).message
-        : (runtime.lastError?.message ?? latestAttempt?.summary ?? '执行未通过')
-      : liveAttempt
-        ? liveText
-        : (detail?.manifest?.summary ?? latestAttempt?.summary ?? '')
-    : ''
-  const runPreview = extractFinalConclusionPreview(stripCliStartupNoise(rawSummary), 84)
+        : (runtime.lastError?.message ?? storedSummary ?? '执行未通过')
+      : null
+  const executionView = !isEditMode
+    ? projectExecutionView({
+        chunks: visibleChunks,
+        phase: cardRunning ? 'running' : errorText ? 'error' : 'settled',
+        settledText: storedSummary,
+        errorMessage: errorText
+      })
+    : null
+  const rawSummary = executionView ? executionView.fullText || storedSummary || errorText || '' : ''
+  const runPreview = extractFinalConclusionPreview(
+    stripCliStartupNoise(executionView?.summary || rawSummary),
+    84
+  )
   const dutyPreview = isEditMode
     ? formatEditDutySummary(node)
     : runPreview ||
@@ -329,6 +344,24 @@ export function BlueprintNodeCard({
           <span className="shrink-0 font-mono text-[10.5px] text-[#71717A]">{durationText}</span>
         ) : null}
       </div>
+      {cardRunning ? (
+        <div className="flex flex-col gap-0.5">
+          <div
+            data-testid={`blueprint-node-step-${node.nodeId}`}
+            className="truncate text-[10.5px] text-[#7DD3FC]"
+          >
+            {step.line}
+          </div>
+          {step.warning ? (
+            <div
+              data-testid={`blueprint-node-silence-${node.nodeId}`}
+              className="truncate text-[10.5px] text-[#FCD34D]"
+            >
+              {step.warning}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Row 3: Concise 1-line Duty/Result OR Live Human Gate Controls */}
       {isWaitingGate ? (
@@ -374,7 +407,9 @@ export function BlueprintNodeCard({
               className={
                 verdict === 'PASS'
                   ? 'w-fit rounded-full bg-[#10B981]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#34D399]'
-                  : 'w-fit rounded-full bg-[#EF4444]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCA5A5]'
+                  : verdict === 'NEEDS_INPUT'
+                    ? 'w-fit rounded-full bg-[#F59E0B]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCD34D]'
+                    : 'w-fit rounded-full bg-[#EF4444]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCA5A5]'
               }
             >
               VERDICT: {verdict}

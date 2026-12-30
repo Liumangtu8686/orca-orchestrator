@@ -1,3 +1,4 @@
+import { appendNodeProtocol, withRollingContext } from '#shared/workflow/session-model'
 import { cleanStructuredStreamText } from '#shared/workflow/workflow-output-sanitizer'
 import type { BlueprintRuntimeState } from '#shared/workflow/workflow-phase6a-types'
 import type {
@@ -7,6 +8,7 @@ import type {
 } from '#shared/workflow/workflow-types'
 import { generateLowercaseId } from '#shared/workflow/workflow-validation'
 import type { WorkflowEngine } from '../engine/workflow-engine'
+import { sealComplianceBlock } from '../session/session-lifecycle'
 import { interpolateBlueprint } from './blueprint-instantiation'
 
 export function saveBlueprintState(
@@ -33,7 +35,7 @@ export function prepareBlueprintStage(
   if (!state) {
     return true
   }
-  if (state.transitioning || state.pendingReject || state.circuitBreaker) {
+  if (state.transitioning || state.pendingReject || state.circuitBreaker || state.pendingInput) {
     return false
   }
   const previous = state.stageIndex
@@ -92,8 +94,9 @@ export function prepareBlueprintStage(
         if (spec.nodeKind === 'ai' && state.rejectReasons[spec.nodeId]) {
           node.promptOverride += `\nRework required: ${state.rejectReasons[spec.nodeId]}`
         }
-        if (spec.nodeKind === 'ai' && spec.rejectPolicy) {
-          node.promptOverride += '\nEnd with exactly VERDICT: PASS or VERDICT: REJECT: <reason>.'
+        node.promptOverride = appendNodeProtocol(node.promptOverride, spec, state.stageIndex)
+        if (spec.nodeKind === 'ai' && state.stageIndex === 0) {
+          node.promptOverride = withRollingContext(node.promptOverride, state.rollingContext)
         }
         engine.db.upsertNode(node, now)
       } catch (error) {
@@ -117,6 +120,7 @@ export function blueprintNodeAdmissible(run: WorkflowRunRecord, nodeId: string):
     Boolean(
       !state.transitioning &&
       !state.pendingReject &&
+      !state.pendingInput &&
       !state.circuitBreaker &&
       state.blueprint.stages[state.stageIndex]?.nodes.some(
         (node) => node.nodeId === nodeId && node.nodeKind !== 'human_gate'
@@ -149,8 +153,12 @@ export function requestBlueprintReject(
   const key = `${node.nodeId}:${spec.rejectPolicy.targetNodeId}`
   const count = state.rejectCounts[key] ?? 0
   const previousStatus = node.status
-  state.transitioning = true
   const cleanedReason = cleanStructuredStreamText(reason).slice(0, 8192) || 'Node rejected'
+  if (count >= spec.rejectPolicy.maxLoops && spec.nodeKind !== 'human_gate') {
+    sealComplianceBlock(engine, run, node, cleanedReason, spec.rejectPolicy.maxLoops, now, events)
+    return true
+  }
+  state.transitioning = true
   if (count >= spec.rejectPolicy.maxLoops) {
     state.circuitBreaker = {
       nodeId: node.nodeId,

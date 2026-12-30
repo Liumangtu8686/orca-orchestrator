@@ -43,6 +43,8 @@ export type CliAdapterRunRequest = {
   onCleanup?: () => Promise<void>
   turnTimeoutMs: number
   silentTimeoutMs?: number
+  /** False skips the turn timer. A live node is not killed because work passed 5 minutes. */
+  armTurnTimeout?: boolean
   hardDeadlineMs: number
   onLogChunk: (stream: 'stdout' | 'stderr' | 'structured', chunk: string) => void
 }

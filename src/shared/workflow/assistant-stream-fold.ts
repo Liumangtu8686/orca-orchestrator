@@ -3,67 +3,126 @@ export type AssistantPiece = {
   partial: boolean
 }
 
-function overlappingTail(current: string, next: string): number {
-  const limit = Math.min(current.length, next.length, 8192)
-  for (let size = limit; size >= 8; size -= 1) {
-    if (current.endsWith(next.slice(0, size))) {
-      return size
-    }
-  }
-  return 0
+export type AssistantFoldState = {
+  committedBlocks: string[]
+  pendingPartial: string
+  sealed: boolean
 }
 
-/** Joins assistant deltas without inserted newlines, and keeps one copy of each whole message. */
-export function foldAssistantPieces(pieces: readonly AssistantPiece[]): string {
-  const segments: string[] = []
-  let turn = ''
-  let sealed = false
-  let turnAt = -1
-  const put = (value: string, fresh: boolean): void => {
-    if (!fresh && turnAt === segments.length - 1 && turnAt >= 0) {
-      segments[turnAt] = value
+export function createAssistantFold(): AssistantFoldState {
+  return { committedBlocks: [], pendingPartial: '', sealed: false }
+}
+
+function committedText(blocks: readonly string[]): string {
+  return blocks.join('\n\n')
+}
+
+function stripBreakPrefix(value: string): string {
+  let index = 0
+  while (value.charCodeAt(index) === 10) {
+    index += 1
+  }
+  return index > 0 ? value.slice(index) : value
+}
+
+function commitPending(state: AssistantFoldState, text: string): void {
+  if (text.length > 0) {
+    state.committedBlocks.push(text)
+  }
+  state.pendingPartial = ''
+  state.sealed = true
+}
+
+/** Partial deltas append raw. A snapshot that already contains the buffer replaces it. */
+export function pushAssistantPiece(state: AssistantFoldState, piece: AssistantPiece): void {
+  const text = piece.text
+  if (!text) {
+    return
+  }
+  if (piece.partial) {
+    absorbPartial(state, text)
+    return
+  }
+  absorbFinal(state, text)
+}
+
+function absorbPartial(state: AssistantFoldState, text: string): void {
+  const pending = state.pendingPartial
+  const head = committedText(state.committedBlocks)
+  if (!pending) {
+    if (head && (text === head || text.startsWith(head))) {
+      state.pendingPartial = stripBreakPrefix(text.slice(head.length))
+      state.sealed = false
       return
     }
-    segments.push(value)
-    turnAt = segments.length - 1
+    state.pendingPartial = text
+    state.sealed = false
+    return
   }
+  if (text.startsWith(pending)) {
+    state.pendingPartial = text
+    state.sealed = true
+    return
+  }
+  const visible = head ? `${head}\n\n${pending}` : pending
+  if (head && (text === visible || text.startsWith(visible) || text.startsWith(head))) {
+    const base = text.startsWith(visible) ? visible : head
+    const rest = stripBreakPrefix(text.slice(base.length))
+    if (text.startsWith(visible)) {
+      state.pendingPartial = rest || pending
+      state.sealed = true
+      return
+    }
+    commitPending(state, pending)
+    state.pendingPartial = rest
+    state.sealed = false
+    return
+  }
+  if (state.sealed) {
+    commitPending(state, pending)
+    state.pendingPartial = text
+    state.sealed = false
+    return
+  }
+  state.pendingPartial += text
+}
+
+function absorbFinal(state: AssistantFoldState, text: string): void {
+  const head = committedText(state.committedBlocks)
+  if (head && (text === head || text.startsWith(head))) {
+    const rest = stripBreakPrefix(text.slice(head.length))
+    state.pendingPartial = ''
+    if (rest) {
+      state.committedBlocks.push(rest)
+    }
+    state.sealed = true
+    return
+  }
+  if (head && !state.pendingPartial && head.startsWith(text) && text.length < head.length) {
+    state.sealed = true
+    return
+  }
+  commitPending(state, text)
+}
+
+/** Sealed paragraphs plus the open partial, with one copy of each segment. */
+export function renderAssistantFold(state: AssistantFoldState): string {
+  const head = committedText(state.committedBlocks)
+  if (!state.pendingPartial) {
+    return head
+  }
+  if (!head) {
+    return state.pendingPartial
+  }
+  return `${head}\n\n${state.pendingPartial}`
+}
+
+export function foldAssistantPieces(pieces: readonly AssistantPiece[]): string {
+  const state = createAssistantFold()
   for (const piece of pieces) {
-    const text = piece.text
-    if (!text) {
-      continue
-    }
-    if (!turn) {
-      turn = text
-      sealed = !piece.partial
-      put(turn, true)
-      continue
-    }
-    if (text.startsWith(turn)) {
-      turn = text
-      sealed = true
-      put(turn, false)
-      continue
-    }
-    if (turn.startsWith(text)) {
-      continue
-    }
-    if (sealed) {
-      const tail = !piece.partial ? overlappingTail(turn, text) : 0
-      if (tail > 0) {
-        turn = turn.slice(0, -tail) + text
-        sealed = true
-        put(turn, false)
-        continue
-      }
-      turn = text
-      sealed = !piece.partial
-      put(turn, true)
-      continue
-    }
-    turn += text
-    put(turn, false)
+    pushAssistantPiece(state, piece)
   }
-  return segments.join('\n\n')
+  return renderAssistantFold(state)
 }
 
 export function createStreamFold(): {
@@ -93,8 +152,10 @@ export function createStreamFold(): {
       pieces.push({ text, partial })
     },
     text() {
-      const assistant = foldAssistantPieces(pieces).trim()
-      return [plainBefore.join('\n\n'), assistant, pendingPlain].filter(Boolean).join('\n\n').trim()
+      const assistant = foldAssistantPieces(pieces)
+      return [plainBefore.join('\n\n'), assistant, pendingPlain]
+        .filter((part) => part.length > 0)
+        .join('\n\n')
     }
   }
 }
@@ -130,7 +191,7 @@ export function createProtocolTextAssembler(): {
   let joined = ''
   let last = ''
   const takePieces = (): string => {
-    const folded = foldAssistantPieces(pieces).trim()
+    const folded = foldAssistantPieces(pieces)
     pieces.length = 0
     if (!folded) {
       return ''

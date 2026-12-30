@@ -23,6 +23,7 @@ import {
   resetNodeDetailGenerations
 } from './orchestrator-node-actions'
 import { createPlanTemplateActions } from './orchestrator-plan-template-actions'
+import { omitPendingRunDeletes, resetOptimisticDeletes } from './orchestrator-optimistic-deletes'
 import { createRunActions } from './orchestrator-run-actions'
 import { createSoloActions, disposeAllSoloStreams } from './orchestrator-solo-actions'
 import { syncPanesFromSnapshotDiff } from './orchestrator-run-helpers'
@@ -268,7 +269,12 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
       set({ runsLoading: true })
       try {
         const res = await workflowRpcClient.listRuns({ limit: 100, offset: 0 })
-        set({ runs: res.runs, runsTotal: res.total, runsLoading: false })
+        const runs = omitPendingRunDeletes(res.runs)
+        set({
+          runs,
+          runsTotal: Math.max(0, res.total - (res.runs.length - runs.length)),
+          runsLoading: false
+        })
         void get().refreshSoloThreads()
       } catch (err) {
         set({ runsLoading: false, notice: makeNotice('error', `加载会话列表失败：${String(err)}`) })
@@ -486,6 +492,7 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
       snapshotReqGenByRunId.clear()
       resetNodeDetailGenerations()
       resetBlueprintActionQueues()
+      resetOptimisticDeletes()
       paneEpochByPaneId.primary = 0
       paneEpochByPaneId.secondary = 0
       clearLastWorkspaceBinding()

@@ -1,8 +1,7 @@
 import React from 'react'
 import { History, RotateCcw, X } from 'lucide-react'
-import { cn } from '@/lib/class-names'
 import type { WorkflowRunListItem } from '../../../../../shared/workflow/workflow-types'
-import { formatRelativeTime, runStateDotClass } from './status-helpers'
+import { SessionHistoryList } from './SessionHistoryList'
 
 type BlueprintRunHistoryDrawerProps = {
   blueprintName: string
@@ -10,26 +9,6 @@ type BlueprintRunHistoryDrawerProps = {
   activeRunId: string | null
   onSelectRun: (runId: string | null) => void
   onClose: () => void
-}
-
-function runStateLabelZh(state: WorkflowRunListItem['state']): string {
-  switch (state) {
-    case 'Running':
-      return '执行中'
-    case 'Blocked':
-    case 'WaitingUserReply':
-      return '待人工确认'
-    case 'Paused':
-      return '已暂停'
-    case 'Completed':
-      return '已完成'
-    case 'Failed':
-      return '失败'
-    case 'Cancelled':
-      return '已终止'
-    default:
-      return '已创建'
-  }
 }
 
 export function BlueprintRunHistoryDrawer({
@@ -81,67 +60,7 @@ export function BlueprintRunHistoryDrawer({
             </button>
           ) : null}
 
-          {runs.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#71717A]">
-              该工作模式暂无过往运行记录
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              {runs.map((item) => {
-                const isActive = item.runId === activeRunId
-                return (
-                  <button
-                    key={item.runId}
-                    type="button"
-                    data-testid={`blueprint-history-item-${item.runId}`}
-                    onClick={() => onSelectRun(item.runId)}
-                    className={cn(
-                      'flex flex-col gap-1 rounded-xl border p-3 text-left transition-colors',
-                      isActive
-                        ? 'border-[#10B981]/50 bg-[#14231E]/60'
-                        : 'border-white/[0.08] bg-[#141416] hover:border-white/[0.14] hover:bg-[#1A1A1E]'
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 shrink-0 rounded-full',
-                            runStateDotClass(item.state, item.needsAttention)
-                          )}
-                        />
-                        <span className="truncate text-xs font-medium text-[#F4F4F5]">
-                          {item.title}
-                        </span>
-                      </div>
-                      <span className="shrink-0 text-[10px] text-[#71717A]">
-                        {formatRelativeTime(item.updatedAt)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 text-[11px] text-[#A1A1AA]">
-                      <span>{runStateLabelZh(item.state)}</span>
-                      <span>·</span>
-                      <span>
-                        已完成 {item.doneNodeCount}/{item.nodeCount} 节点
-                      </span>
-                      {(item.waitingGateCount ?? 0) > 0 ? (
-                        <span className="rounded bg-[#F59E0B]/15 px-1.5 py-0.5 text-[10px] text-[#FCD34D]">
-                          待拍板
-                        </span>
-                      ) : null}
-                    </div>
-
-                    {item.summaryPreview ? (
-                      <div className="line-clamp-2 text-[11px] text-[#71717A]">
-                        {item.summaryPreview}
-                      </div>
-                    ) : null}
-                  </button>
-                )
-              })}
-            </div>
-          )}
+          <SessionHistoryList runs={runs} activeRunId={activeRunId} onSelectRun={onSelectRun} />
         </div>
       </div>
     </div>

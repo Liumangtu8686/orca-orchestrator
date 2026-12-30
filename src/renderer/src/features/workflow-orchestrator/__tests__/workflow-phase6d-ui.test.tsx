@@ -600,7 +600,8 @@ describe('Phase 6D UI Shell Integration (Model Sync, Error Badges, Pause/Retry)'
         liveChunks={['起草中']}
       />
     )
-    expect(screen.getByTestId('blueprint-node-live-output').textContent).toContain('起草中')
+    expect(screen.getByTestId('blueprint-execution-process').textContent).toContain('起草中')
+    expect(screen.getByTestId('blueprint-node-live-output').textContent).toContain('等待执行器返回')
 
     const settledSnapshot = {
       blueprintState: {
@@ -700,10 +701,11 @@ describe('Phase 6D UI Shell Integration (Model Sync, Error Badges, Pause/Retry)'
       />
     )
     expect(screen.getByTestId('blueprint-verdict-badge').textContent).toContain('VERDICT: PASS')
-    expect(screen.getByTestId('solo-thinking-toggle').textContent).toBe('已思考')
-    expect(screen.queryByTestId('solo-live-thinking')).toBeNull()
-    fireEvent.click(screen.getByTestId('solo-thinking-toggle'))
-    expect(screen.getByTestId('solo-live-thinking').textContent).toContain('先核对门禁')
+    const process = screen.getByTestId('blueprint-execution-process')
+    expect(process.querySelector('summary')?.textContent).toBe('执行过程')
+    expect(process.hasAttribute('open')).toBe(false)
+    expect(screen.queryByTestId('solo-thinking-toggle')).toBeNull()
+    expect(screen.getByTestId('blueprint-process-thinking').textContent).toContain('先核对门禁')
   })
 
   it('keeps the enlarged reader on the diff tab, colors additions, and names the output folder', () => {
@@ -779,8 +781,8 @@ describe('Phase 6D UI Shell Integration (Model Sync, Error Badges, Pause/Retry)'
     expect(output.querySelector('[data-diff-kind="del"]')?.textContent).toContain('-old line')
     expect(screen.getByTestId('blueprint-output-dir').textContent).toBe('D:\\empty-project')
     fireEvent.click(screen.getByTestId('blueprint-open-output-dir'))
-    const tool = screen.getByTestId('blueprint-tool-status')
-    expect(tool.textContent).toBe('工具 · 调用中')
+    const tool = screen.getByTestId('blueprint-execution-process')
+    expect(tool.textContent).toContain('调用工具 调用中')
     expect(screen.queryByText('工具 · 工具')).toBeNull()
     expect(screen.getByTestId('blueprint-live-scroller').contains(tool)).toBe(false)
     expect(

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   computeContextWatermark,
   formatCompactTokenCount,
@@ -501,7 +501,9 @@ describe('Phase 5A: Context limits, Shared Blackboard, Disk Handoff & Single-Cha
     expect(control.readSnapshot(runId2)).toBeNull()
     expect(db.listNodes(runId1)).toHaveLength(0)
     expect(db.listBoardEntries(runId1)).toHaveLength(0)
-    expect(existsSync(boardBefore!.boardPath)).toBe(false)
+    await vi.waitFor(() => {
+      expect(existsSync(boardBefore!.boardPath)).toBe(false)
+    })
 
     db.close()
   })

@@ -125,12 +125,23 @@ export function initialBlueprintState(
   }
 }
 
+export type BlueprintSessionLink = {
+  threadId: string
+  roundIndex: number
+  sessionId: string
+  rollingContext: string | null
+}
+
 export async function instantiateBlueprintRun(
   engine: WorkflowEngine,
   blueprint: WorkflowBlueprint,
-  params: WorkflowBlueprintRunParams
+  params: WorkflowBlueprintRunParams,
+  link?: BlueprintSessionLink
 ): Promise<string> {
   const state = initialBlueprintState(blueprint, params.inputs)
+  if (link?.rollingContext) {
+    state.rollingContext = link.rollingContext
+  }
   const directory = blueprint.inputs.find((input) => input.kind === 'directory')
   const repoPath =
     (params.repoPath ?? (directory ? state.inputs[directory.key] : null))?.trim() || null
@@ -167,8 +178,9 @@ export async function instantiateBlueprintRun(
     edge.edgeId = `edge_blueprint_${index}`
   })
   const spec = normalizeWorkflowSessionSpec({
-    sessionId: generateLowercaseId('sess'),
+    sessionId: link?.sessionId ?? generateLowercaseId('sess'),
     runId: generateLowercaseId('run'),
+    ...(link ? { threadId: link.threadId, roundIndex: link.roundIndex } : {}),
     title: params.title || blueprint.name,
     mode: 'dag_workflow',
     repoPath,
@@ -184,15 +196,16 @@ export async function instantiateBlueprintRun(
   if (!valid.ok) {
     throw new Error(valid.errors.join('; '))
   }
-  persistBlueprintRun(engine, valid.spec, state, baseCommitSha)
-  return spec.runId
+  persistBlueprintRun(engine, valid.spec, state, baseCommitSha, link)
+  return valid.spec.runId
 }
 
 function persistBlueprintRun(
   engine: WorkflowEngine,
   spec: WorkflowSessionSpec,
   state: BlueprintRuntimeState,
-  baseCommitSha: string | null
+  baseCommitSha: string | null,
+  link?: BlueprintSessionLink
 ): void {
   state.workspaceTrack = selectWorkspaceTrack({
     git: Boolean(baseCommitSha),
@@ -206,9 +219,9 @@ function persistBlueprintRun(
   const now = new Date().toISOString()
   const run: WorkflowRunRecord = {
     runId: spec.runId,
-    sessionId: spec.sessionId,
-    threadId: spec.runId,
-    roundIndex: 1,
+    sessionId: link?.sessionId ?? spec.sessionId,
+    threadId: link?.threadId ?? spec.threadId ?? spec.runId,
+    roundIndex: link?.roundIndex ?? spec.roundIndex ?? 1,
     title: spec.title,
     mode: spec.mode,
     repoPath: spec.repoPath,

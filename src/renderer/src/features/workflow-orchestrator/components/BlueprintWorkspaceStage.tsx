@@ -16,23 +16,20 @@ import { BlueprintNodeDrawer } from './BlueprintNodeDrawer'
 import { BlueprintRunHistoryDrawer } from './BlueprintRunHistoryDrawer'
 import { BlueprintStateMachineCanvas } from './BlueprintStateMachineCanvas'
 import { BlueprintWorkspaceHeader } from './BlueprintWorkspaceHeader'
-import {
-  BlueprintGateFocusBar,
-  BlueprintHistoryReplayBar,
-  BlueprintRunningControlBar
-} from './BlueprintWorkspacePanels'
+import { SessionCommandBar } from './SessionCommandBar'
 import { ComposerCapsule } from './ComposerCapsule'
+import {
+  isLiveSessionRun,
+  latestSessionRunId,
+  sessionCommandFor,
+  sessionFollowUp,
+  sessionPhaseFor,
+  sessionTurnsFor,
+  sessionViewMode
+} from '../utils/session-chrome'
 
 const EMPTY_BLUEPRINT_RUNS: WorkflowRunListItem[] = []
 const EMPTY_LIVE_LOGS: Record<string, { chunk: string; attemptSeq?: number }[]> = {}
-
-function isLiveBlueprintRun(item: WorkflowRunListItem): boolean {
-  return (
-    item.state === 'Running' ||
-    (item.waitingApprovalCount ?? 0) > 0 ||
-    (item.waitingGateCount ?? 0) > 0
-  )
-}
 
 export function BlueprintWorkspaceStage(): React.JSX.Element {
   const groups = useWorkflowOrchestratorStore((s) => s.blueprintGroups)
@@ -129,22 +126,24 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
       : EMPTY_BLUEPRINT_RUNS
 
   const liveRunItem = useMemo(
-    () => blueprintRuns.find((r) => isLiveBlueprintRun(r)) ?? null,
+    () => blueprintRuns.find((run) => isLiveSessionRun(run)) ?? null,
     [blueprintRuns]
   )
 
-  const viewMode: BlueprintCanvasViewMode = useMemo(() => {
-    if (!snapshot) {
-      return 'edit'
-    }
-    const isTerminal =
-      snapshot.run.state === 'Completed' ||
-      snapshot.run.state === 'Failed' ||
-      snapshot.run.state === 'Cancelled' ||
-      snapshot.run.state === 'Blocked'
-    const hasWaiting = snapshot.nodes.some((n) => n.status === 'WaitingApproval')
-    return isTerminal && !hasWaiting ? 'run_history' : 'run_live'
-  }, [snapshot])
+  const sessionTurns = useMemo(
+    () => sessionTurnsFor(snapshot, blueprintRuns),
+    [snapshot, blueprintRuns]
+  )
+  const waitingGateCount = snapshot
+    ? snapshot.nodes.filter(
+        (node) => node.status === 'WaitingApproval' && node.approvalPhase === null
+      ).length
+    : 0
+  const sessionPhase = snapshot ? sessionPhaseFor(snapshot, waitingGateCount) : null
+  const viewMode: BlueprintCanvasViewMode = useMemo(
+    () => sessionViewMode(snapshot, sessionTurns),
+    [snapshot, sessionTurns]
+  )
 
   const displayBlueprint = useMemo(() => {
     if (!blueprint) {
@@ -176,7 +175,7 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
   ])
 
   const waitingGateNodes = useMemo(() => {
-    if (viewMode !== 'run_live' || !snapshot || !blueprint) {
+    if (!snapshot || !blueprint) {
       return []
     }
     const bp = snapshot.blueprintState?.blueprint ?? blueprint
@@ -188,7 +187,7 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
         (item): item is { runtime: typeof item.runtime; node: NonNullable<typeof item.node> } =>
           Boolean(item.node)
       )
-  }, [viewMode, snapshot, blueprint])
+  }, [snapshot, blueprint])
 
   if (!blueprint || !displayBlueprint) {
     return (
@@ -278,30 +277,23 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
     }
   }
 
-  const handleRerunHistory = (): void => {
-    if (!snapshot || isDraft || submittingRun) {
+  const submitSessionInstruction = (text: string): void => {
+    if (!snapshot || !blueprint || !sessionPhase) {
       return
     }
-    const prevInputs = snapshot.blueprintState?.inputs ?? {}
-    const nextInputs: Record<string, string> = {}
-    const prevRepo = snapshot.run.repoPath?.trim() || null
-    let missingRequired = false
-    for (const field of blueprint.inputs) {
-      if (field.kind === 'directory') {
-        nextInputs[field.key] = prevRepo ?? prevInputs[field.key] ?? ''
-      } else {
-        const val = prevInputs[field.key] ?? field.defaultValue ?? ''
-        nextInputs[field.key] = val
-        if (field.required && !val.trim()) {
-          missingRequired = true
-        }
-      }
+    const followUp = sessionFollowUp({
+      snapshot,
+      turns: sessionTurns,
+      phase: sessionPhase,
+      blueprint,
+      text,
+      gateNodeId: waitingGateNodes[0]?.runtime.nodeId ?? null
+    })
+    if (followUp.kind === 'gate_reject') {
+      void decideBlueprintGate(followUp.runId, followUp.nodeId, 'reject', followUp.comment)
+    } else if (followUp.kind === 'run') {
+      void runBlueprint(followUp.blueprintId, followUp.inputs, followUp.repoPath, followUp.session)
     }
-    if (missingRequired) {
-      void selectBlueprintRun(blueprint.blueprintId, null)
-      return
-    }
-    void runBlueprint(blueprint.blueprintId, nextInputs, prevRepo)
   }
 
   const isAiAdjusting = Boolean(
@@ -333,7 +325,15 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
         onRenameBlueprint={(name) => void renameBlueprint(blueprint.blueprintId, name)}
         onMoveGroup={(groupId) => void moveBlueprintGroup(blueprint.blueprintId, groupId)}
         onEnterLiveRun={(runId) => void selectBlueprintRun(blueprint.blueprintId, runId)}
-        onBackToEdit={() => void selectBlueprintRun(blueprint.blueprintId, null)}
+        onBackToEdit={() => {
+          closeNodeDrawer()
+          setHistoryOpen(false)
+          setOverlayDismissNonce((nonce) => nonce + 1)
+          void selectBlueprintRun(blueprint.blueprintId, null)
+        }}
+        onSelectTurn={(runId) => void selectBlueprintRun(blueprint.blueprintId, runId)}
+        sessionTurns={sessionTurns}
+        sessionPhase={sessionPhase}
         onPreviewAiAdjust={(prompt) =>
           void previewAdjustBlueprintWithAi(blueprint.blueprintId, prompt)
         }
@@ -444,29 +444,27 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
                 ) : undefined
               }
             />
-          ) : viewMode === 'run_live' && waitingGateNodes.length > 0 && snapshot ? (
-            <BlueprintGateFocusBar
-              snapshot={snapshot}
-              waitingGateNodes={waitingGateNodes}
-              selectedNodeId={selectedNodeId}
-              inFlightActions={inFlightActions}
-              onDecideGate={(runId, nodeId, decision, comment) =>
-                decideBlueprintGate(runId, nodeId, decision, comment)
-              }
+          ) : snapshot && sessionPhase ? (
+            <SessionCommandBar
+              model={sessionCommandFor({ snapshot, turns: sessionTurns, phase: sessionPhase })}
+              busy={submittingRun}
+              progress={`执行中 · 阶段 ${Math.min((snapshot.blueprintState?.stageIndex ?? 0) + 1, snapshot.blueprintState?.blueprint.stages.length ?? 1)}`}
+              onStop={() => void cancelRun(snapshot.run.runId)}
+              onApprove={() => {
+                const gate = waitingGateNodes[0]
+                if (gate) {
+                  void decideBlueprintGate(snapshot.run.runId, gate.runtime.nodeId, 'approve')
+                }
+              }}
+              onReturnLatest={() => {
+                const latestId = latestSessionRunId(sessionTurns)
+                if (latestId) {
+                  void selectBlueprintRun(blueprint.blueprintId, latestId)
+                }
+              }}
+              onSubmit={submitSessionInstruction}
             />
-          ) : viewMode === 'run_live' && snapshot ? (
-            <BlueprintRunningControlBar
-              onCancel={() => void cancelRun(snapshot.run.runId)}
-              onBackToEdit={() => void selectBlueprintRun(blueprint.blueprintId, null)}
-            />
-          ) : (
-            <BlueprintHistoryReplayBar
-              runTitle={snapshot?.run.title ?? blueprint.name}
-              submitting={submittingRun}
-              onBackToEdit={() => void selectBlueprintRun(blueprint.blueprintId, null)}
-              onRerun={handleRerunHistory}
-            />
-          )}
+          ) : null}
         </div>
 
         {selectedNodeEntry ? (

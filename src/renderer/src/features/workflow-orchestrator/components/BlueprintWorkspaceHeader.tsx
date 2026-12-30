@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react'
-import { ArrowLeft, Sparkles } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
+import {
+  deriveSessionPhase,
+  type SessionPhase,
+  type SessionTurnRef
+} from '../../../../../shared/workflow/session-model'
 import {
   UNGROUPED_BLUEPRINT_GROUP_ID,
   type WorkflowBlueprint,
@@ -11,35 +16,24 @@ import {
 } from '../../../../../shared/workflow/workflow-types'
 import type { BlueprintAiPreview, BlueprintAutoSaveStatus } from '../store/orchestrator-types'
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
-import { showHeaderBackToEdit } from '../utils/blueprint-header-back'
 import { BlueprintAiAdjustPopover } from './BlueprintWorkspacePanels'
+import { SessionTurnSwitcher } from './SessionTurnSwitcher'
 
-function resolveRunStatusPill(
-  snapshot: WorkflowRunSnapshot,
-  isHistoryReplay: boolean
-): { text: string; dotClass: string } {
-  const prefix = isHistoryReplay ? '历史回放 · ' : ''
-  const bpState = snapshot.blueprintState
-  if (bpState?.circuitBreaker) {
-    return { text: `${prefix}已达退回上限 · 等待确认`, dotClass: 'orca-orch-vital-warn' }
+function liveEntryLabel(item: WorkflowRunListItem): string {
+  const phase = deriveSessionPhase(item)
+  if (phase === 'WAITING_GATE') {
+    return '待拍板 · 进入处理'
   }
-  if (snapshot.nodes.some((n) => n.status === 'WaitingApproval')) {
-    return { text: `${prefix}等待人工拍板`, dotClass: 'orca-orch-vital-warn' }
+  if (phase === 'WAITING_INPUT') {
+    return '待补充 · 进入处理'
   }
-  if (snapshot.run.state === 'Running') {
-    const stageNum = Math.min((bpState?.stageIndex ?? 0) + 1, bpState?.blueprint.stages.length ?? 1)
-    return { text: `执行中 · 阶段 ${stageNum}`, dotClass: 'orca-orch-vital-running' }
+  if (phase === 'BLOCKED') {
+    return '已拦截 · 进入处理'
   }
-  if (snapshot.run.state === 'Completed') {
-    return { text: `${prefix}已完成`, dotClass: 'bg-[#10B981]' }
+  if (phase === 'FAILED') {
+    return '已失败 · 进入处理'
   }
-  if (snapshot.run.state === 'Failed' || snapshot.run.state === 'Blocked') {
-    return { text: `${prefix}执行未通过`, dotClass: 'bg-[#EF4444]' }
-  }
-  if (snapshot.run.state === 'Cancelled') {
-    return { text: `${prefix}已停止`, dotClass: 'bg-[#71717A]' }
-  }
-  return { text: `${prefix}运行中`, dotClass: 'bg-[#71717A]' }
+  return '有运行中实例 · 查看进度'
 }
 
 type BlueprintWorkspaceHeaderProps = {
@@ -57,6 +51,9 @@ type BlueprintWorkspaceHeaderProps = {
   onMoveGroup: (groupId: string) => void
   onEnterLiveRun: (runId: string) => void
   onBackToEdit: () => void
+  onSelectTurn: (runId: string) => void
+  sessionTurns: readonly SessionTurnRef[]
+  sessionPhase: SessionPhase | null
   onPreviewAiAdjust: (prompt: string) => void
   onCancelAiPlan: () => void
   onDiscardPreview: () => void
@@ -79,6 +76,9 @@ export function BlueprintWorkspaceHeader({
   onMoveGroup,
   onEnterLiveRun,
   onBackToEdit,
+  onSelectTurn,
+  sessionTurns,
+  sessionPhase,
   onPreviewAiAdjust,
   onCancelAiPlan,
   onDiscardPreview,
@@ -96,7 +96,6 @@ export function BlueprintWorkspaceHeader({
     }
   }, [overlayDismissNonce])
 
-  const runPill = snapshot ? resolveRunStatusPill(snapshot, viewMode === 'run_history') : null
   const currentGroupValue = groups.some((g) => g.groupId === blueprint.groupId)
     ? blueprint.groupId
     : UNGROUPED_BLUEPRINT_GROUP_ID
@@ -201,11 +200,7 @@ export function BlueprintWorkspaceHeader({
                       : 'orca-orch-vital-running'
                   )}
                 />
-                <span>
-                  {(liveRunItem.waitingGateCount ?? liveRunItem.waitingApprovalCount ?? 0) > 0
-                    ? '等待人工拍板 · 进入处理'
-                    : '有运行中实例 · 查看进度'}
-                </span>
+                <span>{liveEntryLabel(liveRunItem)}</span>
               </button>
             ) : null}
 
@@ -227,30 +222,15 @@ export function BlueprintWorkspaceHeader({
               </button>
             ) : null}
           </>
-        ) : (
-          <>
-            {runPill ? (
-              <span
-                data-testid="blueprint-header-status-pill"
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#141416] px-2.5 py-1 text-[11px] font-medium text-[#D4D4D8]"
-              >
-                <span className={cn('h-1.5 w-1.5 rounded-full', runPill.dotClass)} />
-                <span>{runPill.text}</span>
-              </span>
-            ) : null}
-            {showHeaderBackToEdit(viewMode, snapshot?.nodes) ? (
-              <button
-                type="button"
-                data-testid="blueprint-back-to-edit-btn"
-                onClick={onBackToEdit}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#141416] px-2.5 text-xs font-medium text-[#F4F4F5] transition-colors hover:bg-[#232327]"
-              >
-                <ArrowLeft size={12} aria-hidden />
-                <span>返回编排</span>
-              </button>
-            ) : null}
-          </>
-        )}
+        ) : sessionPhase ? (
+          <SessionTurnSwitcher
+            turns={sessionTurns}
+            selectedRunId={snapshot?.run.runId ?? ''}
+            phase={sessionPhase}
+            onSelectTurn={onSelectTurn}
+            onBackToEdit={onBackToEdit}
+          />
+        ) : null}
       </div>
 
       {viewMode === 'edit' && adjustPopoverOpen && !isEmptyCanvas ? (

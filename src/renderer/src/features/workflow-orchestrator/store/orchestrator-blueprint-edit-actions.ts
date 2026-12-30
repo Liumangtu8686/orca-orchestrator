@@ -17,10 +17,10 @@ import {
   DRAFT_BLUEPRINT_ID,
   extractBlueprintDefinition,
   pickUniqueBlueprintName,
-  removeBlueprintNodeFromStages,
   sanitizeBlueprintStages
 } from '../utils/blueprint-distill'
 import { createBlueprintAiActions } from './orchestrator-blueprint-ai-actions'
+import { removeBlueprintNodeNow } from './orchestrator-blueprint-node-delete'
 import type {
   BlueprintEmptyStageSlot,
   OrchestratorNotice,
@@ -331,64 +331,15 @@ export function createBlueprintEditActions({
       })
     },
 
-    removeBlueprintNode: async (blueprintId, stageId, nodeId) => {
-      if (blueprintId === DRAFT_BLUEPRINT_ID) {
-        set({
-          notice: makeNotice(
-            'warning',
-            '工作模式至少保留 1 个节点；如需删除整个工作模式，请在左侧栏菜单操作。'
-          )
-        })
-        return false
-      }
-      const bpBefore = get().blueprints.find((b) => b.blueprintId === blueprintId)
-      if (!bpBefore) {
-        return false
-      }
-      if (bpBefore.stages.reduce((sum, s) => sum + s.nodes.length, 0) <= 1) {
-        set({
-          notice: makeNotice(
-            'warning',
-            '工作模式至少保留 1 个节点；如需删除整个工作模式，请在左侧栏菜单操作。'
-          )
-        })
-        return false
-      }
-      return await persistDefinitionQueued(blueprintId, (current) => {
-        const merged = mergeStagesWithEmptySlots(
-          current.stages,
-          get().blueprintEmptyStagesById[blueprintId]
-        )
-        const inputKeys = new Set(current.inputs.map((i) => i.key))
-        const { stages: updatedMerged } = removeBlueprintNodeFromStages(
-          merged,
-          stageId,
-          nodeId,
-          inputKeys
-        )
-        const nonEmptyStages = updatedMerged.filter((s) => s.nodes.length > 0)
-        if (nonEmptyStages.length === 0) {
-          return null
-        }
-        const nextSlots = collectEmptyStageSlots(updatedMerged)
-        return {
-          definition: {
-            ...extractBlueprintDefinition(current),
-            stages: sanitizeBlueprintStages(nonEmptyStages, inputKeys)
-          },
-          onSuccess: () => {
-            set((state) => ({
-              blueprintEmptyStagesById: {
-                ...state.blueprintEmptyStagesById,
-                [blueprintId]: nextSlots
-              },
-              selectedBlueprintNodeId:
-                state.selectedBlueprintNodeId === nodeId ? null : state.selectedBlueprintNodeId
-            }))
-          }
-        }
-      })
-    },
+    removeBlueprintNode: (blueprintId, stageId, nodeId) =>
+      removeBlueprintNodeNow(blueprintId, stageId, nodeId, {
+        get,
+        set,
+        makeNotice,
+        enqueue: enqueueBlueprintMutation,
+        mergeStages: mergeStagesWithEmptySlots,
+        collectSlots: collectEmptyStageSlots
+      }),
 
     removeBlueprintEmptyStage: (blueprintId, stageId) => {
       set((state) => ({

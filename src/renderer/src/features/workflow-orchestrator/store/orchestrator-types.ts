@@ -490,7 +490,8 @@ export type OrchestratorStore = OrchestratorStoreData & {
   runBlueprint: (
     blueprintId: string,
     inputs: Record<string, string>,
-    repoPath?: string | null
+    repoPath?: string | null,
+    session?: { continueFromRunId?: string; replyToRunId?: string }
   ) => Promise<boolean>
   loadBlueprintRuns: (blueprintId: string) => Promise<void>
   selectBlueprintRun: (blueprintId: string, runId: string | null) => Promise<void>

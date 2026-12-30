@@ -118,7 +118,7 @@ function PreviewTabs({
         产出物
       </TabButton>
       <TabButton id="body" active={panel === 'body'} onClick={() => onPanel('body')}>
-        执行正文
+        执行总结
       </TabButton>
     </div>
   )

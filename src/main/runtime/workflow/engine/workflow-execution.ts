@@ -198,6 +198,7 @@ async function spawnPreparedExecution(
     extraEnv,
     onCleanup: mcp.release,
     turnTimeoutMs: spec.turnTimeoutMs,
+    armTurnTimeout: false,
     ...(run.spec.orchestrationMode === 'autonomous' && engine.autonomousSilentTimeoutMs > 0
       ? { silentTimeoutMs: engine.autonomousSilentTimeoutMs }
       : {}),

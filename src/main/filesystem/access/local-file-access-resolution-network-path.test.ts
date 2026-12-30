@@ -51,6 +51,7 @@ vi.mock('electron', () => ({ app: { getPath: () => 'C:\\Users\\me\\AppData\\Roam
 vi.mock('../../workspaces/catalog/repo-worktrees', () => ({
   listRepoWorktreeGraph: vi.fn(async () => [])
 }))
+import { isWorkflowStagingMediaPath } from './workflow-staging-preview-allow'
 import { resolveLocalFileRequestPath } from './local-file-access-resolution'
 import { approveUncHostForSession, clearApprovedUncHostsForTest } from './unc-host-approval'
 import { parseUncHostNotAllowedError } from '#shared/file-access/local-file-access'
@@ -178,6 +179,17 @@ describe('automatic image loads on a network share', () => {
       expect(fsCalls).toEqual([])
     }
   )
+})
+
+describe('workflow staging previews', () => {
+  it('grants orca-media reads of a hidden same-drive .orca-wf-stage file', async () => {
+    const staging = 'D:\\.orca-wf-stage\\run_gate\\draw-a1\\window_pose.jpg'
+    expect(isWorkflowStagingMediaPath(staging)).toBe(true)
+    expect(isWorkflowStagingMediaPath('D:\\test-media\\window_pose.jpg')).toBe(false)
+    await expect(resolveLocalFileRequestPath(staging, { kind: 'user-file' }, store)).resolves.toBe(
+      staging
+    )
+  })
 })
 
 describe('user-named files on network shares vs WSL and registered shares', () => {

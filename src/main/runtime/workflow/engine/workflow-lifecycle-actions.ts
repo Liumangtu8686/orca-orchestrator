@@ -270,6 +270,46 @@ export async function executeResumeNode(
   }
 }
 
+type RunDiskCleanup = {
+  runId: string
+  repoPath: string | null
+  runDir: string
+  nodes: {
+    nodeId: string
+    attemptSeq: number
+    worktreePath: string
+    worktreeBranch: string | null
+    workspaceKind: 'git_worktree' | 'ephemeral_dir'
+  }[]
+}
+
+/** Worktree teardown and artifact removal touch the disk. The delete RPC returns after SQLite commit. */
+function scheduleRunDiskCleanup(engine: WorkflowEngine, jobs: readonly RunDiskCleanup[]): void {
+  if (jobs.length === 0) {
+    return
+  }
+  void Promise.all(
+    jobs.map(async (job) => {
+      await Promise.all(
+        job.nodes.map((node) =>
+          engine.sandbox
+            .teardownWorktreeSafely({
+              repoPath: job.repoPath,
+              runId: job.runId,
+              nodeId: node.nodeId,
+              attemptSeq: node.attemptSeq,
+              worktreePath: node.worktreePath,
+              worktreeBranch: node.worktreeBranch,
+              workspaceKind: node.workspaceKind
+            })
+            .catch(() => {})
+        )
+      )
+      await rm(job.runDir, { recursive: true, force: true }).catch(() => {})
+    })
+  ).catch(() => {})
+}
+
 function hasActiveRunNode(engine: WorkflowEngine, run: WorkflowRunRecord): boolean {
   if (engine.isAutonomousBusy(run.runId)) {
     return true
@@ -310,25 +350,27 @@ export async function executeDeleteRun(
     }
   }
 
-  // Pass 2: teardown residual sandboxes, cascade-delete SQLite rows, and remove run artifacts dir.
+  // Pass 2: drop SQLite rows first. Disk teardown is scheduled after the response.
   const deletedRunIds: string[] = []
+  const cleanups: RunDiskCleanup[] = []
   for (const run of orderedTargets) {
-    const nodesToClean = engine.db.listNodes(run.runId).filter((n) => Boolean(n.worktreePath))
-    for (const node of nodesToClean) {
-      const spec = run.spec.nodes.find((s) => s.nodeId === node.nodeId)
-      await engine.sandbox
-        .teardownWorktreeSafely({
-          repoPath: run.repoPath,
-          runId: run.runId,
+    const nodesToClean = engine.db
+      .listNodes(run.runId)
+      .filter((node) => Boolean(node.worktreePath))
+      .map((node) => {
+        const spec = run.spec.nodes.find((item) => item.nodeId === node.nodeId)
+        return {
           nodeId: node.nodeId,
           attemptSeq: node.attemptSeq,
           worktreePath: node.worktreePath!,
           worktreeBranch: node.worktreeBranch,
           workspaceKind:
-            spec?.workspacePolicy === 'ephemeral_dir' ? 'ephemeral_dir' : 'git_worktree'
-        })
-        .catch(() => {})
-    }
+            spec?.workspacePolicy === 'ephemeral_dir'
+              ? ('ephemeral_dir' as const)
+              : ('git_worktree' as const)
+        }
+      })
+    const { runDir } = getRunBoardPaths(engine.sandbox.getRunDataRoot(), run.runId)
     const deleteErr = await engine.withRunLock(run.runId, () => {
       if (hasActiveRunNode(engine, run)) {
         return failMutation(
@@ -343,10 +385,13 @@ export async function executeDeleteRun(
       return null
     })
     if (deleteErr) {
+      scheduleRunDiskCleanup(engine, cleanups)
       return deleteErr
     }
-    const { runDir } = getRunBoardPaths(engine.sandbox.getRunDataRoot(), run.runId)
-    await rm(runDir, { recursive: true, force: true }).catch(() => {})
+    if (deletedRunIds.includes(run.runId)) {
+      cleanups.push({ runId: run.runId, repoPath: run.repoPath, runDir, nodes: nodesToClean })
+    }
   }
+  scheduleRunDiskCleanup(engine, cleanups)
   return { ok: true, data: { deletedRunIds } }
 }

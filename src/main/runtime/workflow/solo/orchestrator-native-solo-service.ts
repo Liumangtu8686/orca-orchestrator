@@ -99,6 +99,7 @@ export class OrchestratorNativeSoloService {
   readonly journalStore: SoloJournalStore
   private readonly runDataRoot: string
   private readonly threadLocks = new Map<string, Promise<unknown>>()
+  private cleanupTail: Promise<void> = Promise.resolve()
   private readonly inflightCreates = new Map<
     string,
     Promise<WorkflowMutationResult<EnsureSoloSessionData>>
@@ -126,7 +127,14 @@ export class OrchestratorNativeSoloService {
     return this.db.solo.markInterruptedOnStartup(new Date().toISOString())
   }
 
-  async dispose(): Promise<void> {}
+  async dispose(): Promise<void> {
+    await this.cleanupTail
+  }
+
+  /** Session and journal removal hit the agent host and the disk. Callers already committed SQLite. */
+  private enqueueThreadCleanup(work: () => Promise<void>): void {
+    this.cleanupTail = this.cleanupTail.then(work, work).catch(() => undefined)
+  }
 
   listUnifiedThreads(
     params: { search?: string; limit?: number } = {}
@@ -245,23 +253,33 @@ export class OrchestratorNativeSoloService {
     threadId: string,
     host?: SoloNativeHost | null
   ): Promise<WorkflowMutationResult<{ deleted: boolean }>> {
-    return this.withThreadLock(threadId, async () => {
+    const outcome = await this.withThreadLock(threadId, async () => {
       const existing = this.db.solo.getThread(threadId)
       if (!existing) {
-        return { ok: true, data: { deleted: false } }
+        return { deleted: false, segments: [] as SoloThreadSegmentRecord[] }
       }
       const segments = this.db.solo.listSegments(threadId)
-      for (const segment of segments) {
-        const sessionId = sessionIdFromNativeJournal(segment.journalRelPath)
-        if (!sessionId || !host) {
-          continue
-        }
-        await host.deleteSession(sessionId).catch(() => {})
-      }
       const deleted = this.db.transaction(() => this.db.solo.deleteThread(threadId))
-      await this.journalStore.deleteThreadJournals(threadId, segments).catch(() => {})
-      return { ok: true, data: { deleted } }
+      return { deleted, segments }
     })
+    if (outcome.deleted) {
+      const segments = outcome.segments
+      this.enqueueThreadCleanup(async () => {
+        if (host) {
+          await Promise.all(
+            segments.map(async (segment) => {
+              const sessionId = sessionIdFromNativeJournal(segment.journalRelPath)
+              if (!sessionId) {
+                return
+              }
+              await host.deleteSession(sessionId).catch(() => undefined)
+            })
+          )
+        }
+        await this.journalStore.deleteThreadJournals(threadId, segments).catch(() => undefined)
+      })
+    }
+    return { ok: true, data: { deleted: outcome.deleted } }
   }
 
   private async ensureUnlocked(

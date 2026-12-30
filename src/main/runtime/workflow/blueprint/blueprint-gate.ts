@@ -10,6 +10,7 @@ import type {
   NodeRuntimeRecord
 } from '#shared/workflow/workflow-types'
 import { generateLowercaseId } from '#shared/workflow/workflow-validation'
+import { syncBoardMarkdownFile } from '../engine/workflow-run-board'
 import type { WorkflowEngine } from '../engine/workflow-engine'
 import { checkMutationHeaderGuards, failMutation } from '../engine/workflow-interventions'
 import { finishBlueprintRejection } from './blueprint-settlement'
@@ -68,6 +69,20 @@ export async function decideBlueprintGate(
       }
       const now = new Date().toISOString()
       const comment = cleanStructuredStreamText(params.comment ?? '').slice(0, 8192)
+      if (params.decision === 'reject' && comment) {
+        engine.db.insertBoardEntry({
+          id: generateLowercaseId('brd'),
+          runId: run.runId,
+          kind: 'decision',
+          authorNodeId: node.nodeId,
+          authorLabel: '门禁批注',
+          content: comment,
+          artifactPath: null,
+          artifactMime: null,
+          pinned: true,
+          createdAt: now
+        })
+      }
       state.gateDecisions.push({
         nodeId: node.nodeId,
         decision: params.decision,
@@ -105,6 +120,9 @@ export async function decideBlueprintGate(
   )
   engine.broadcastEvents(events)
   if (result.ok) {
+    await syncBoardMarkdownFile(engine.db, engine.sandbox.getRunDataRoot(), params.runId).catch(
+      () => {}
+    )
     await finishBlueprintRejection(engine, params.runId)
     await engine.pumpScheduler(params.runId)
     result.data.blueprintState = engine.db.getRun(params.runId)!.blueprintState!

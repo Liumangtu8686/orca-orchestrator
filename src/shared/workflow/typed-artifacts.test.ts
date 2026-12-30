@@ -38,6 +38,7 @@ describe('typed artifacts', () => {
       'structured'
     ])
     expect(extractVerdict(projected[0]?.summary ?? '')).toBe('REJECT')
+    expect(extractVerdict('VERDICT: NEEDS_INPUT: 需要确认主体')).toBe('NEEDS_INPUT')
     expect(highSignalSummary('VERDICT: PASS\n第一行\n第二行\n第三行')).toBe('第一行\n第二行')
     const capsules = summarizeArtifactCapsules(projected)
     expect(capsules.map((item) => item.label)).toEqual([

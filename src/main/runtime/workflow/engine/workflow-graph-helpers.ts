@@ -114,8 +114,8 @@ export function computeRunLifecycleState(
   if (hasReadyIdle) {
     return 'Running'
   }
-  const hasError = nodes.some((n) => n.status === 'Error')
-  return hasError ? 'Blocked' : 'Failed'
+  // A node error is a failed run. Review exhaustion sets sessionHold and becomes Blocked later.
+  return 'Failed'
 }
 
 export function findNodeSpec(run: WorkflowRunRecord, nodeId: string): WorkflowNodeSpec | null {

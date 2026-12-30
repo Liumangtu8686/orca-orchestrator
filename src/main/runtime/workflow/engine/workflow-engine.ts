@@ -16,6 +16,7 @@ import type { CliExecutionHandle } from '../adapters/cli-adapter-types'
 import { WorkflowSkillsBridge } from '../adapters/workflow-skills-bridge'
 import type { WorkflowDb } from '../db/workflow-db'
 import type { NodeSandboxManager } from '../sandbox/node-sandbox-manager'
+import { applySessionHold } from '#shared/workflow/session-model'
 import { computeRunLifecycleState } from './workflow-graph-helpers'
 import { recoverWorkflowOnStartup } from './workflow-recovery'
 import { executeWorkflowLaunch } from './workflow-execution'
@@ -293,7 +294,10 @@ export class WorkflowEngine {
     }
     const nodes = this.db.listNodes(run.runId)
     const hasInFlight = [...this.activeExecutions.values()].some((e) => e.runId === run.runId)
-    const nextState = computeRunLifecycleState(run.state, nodes, run.spec.edges, hasInFlight)
+    const nextState = applySessionHold(
+      run.blueprintState,
+      computeRunLifecycleState(run.state, nodes, run.spec.edges, hasInFlight)
+    )
     if (nextState !== run.state) {
       this.db.updateRunState(run.runId, nextState, now)
       eventsOut.push(this.db.appendEvent(run.runId, 'run.lifecycle', { state: nextState }, now))

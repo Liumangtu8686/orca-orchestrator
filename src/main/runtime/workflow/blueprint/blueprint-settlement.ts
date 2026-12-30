@@ -1,3 +1,4 @@
+import { parseReviewVerdict } from '#shared/workflow/session-model'
 import { formatFriendlyWorkflowError } from '#shared/workflow/workflow-error-copy'
 import type { BlueprintRuntimeState } from '#shared/workflow/workflow-phase6a-types'
 import { cleanStructuredStreamText } from '#shared/workflow/workflow-output-sanitizer'
@@ -10,6 +11,7 @@ import type {
 import { generateLowercaseId } from '#shared/workflow/workflow-validation'
 import type { CliExecutionExitResult } from '../adapters/cli-adapter-types'
 import type { WorkflowEngine } from '../engine/workflow-engine'
+import { suspendForNeedsInput } from '../session/session-lifecycle'
 import { requestBlueprintReject, saveBlueprintState } from './blueprint-scheduler'
 
 export function recordBlueprintExit(
@@ -82,15 +84,21 @@ export function recordBlueprintExit(
     saveBlueprintState(engine, run.runId, state, now, events)
     return true
   }
-  const verdict =
+  const parsed =
     nodeSpec?.nodeKind === 'ai'
-      ? /^VERDICT:[ \t]*REJECT:[ \t]*(\S[^\r\n]*)$/im.exec(
-          (exit.fullAssistantText ?? exit.assistantSummary).trim()
-        )
+      ? parseReviewVerdict((exit.fullAssistantText ?? exit.assistantSummary ?? '').trim())
       : null
+  if (!failed && parsed?.kind === 'NEEDS_INPUT') {
+    engine.db.saveManifest(manifest)
+    node.currentManifestId = manifest.manifestId
+    suspendForNeedsInput(engine, run, node, nodeSpec, parsed.detail || summary, now, events)
+    return true
+  }
   const reason = failed
     ? exit.authMessage || summary || `Execution failed: ${exit.exitCode}`
-    : verdict?.[1]
+    : parsed?.kind === 'REJECT'
+      ? parsed.detail || 'Node rejected'
+      : undefined
   if (!reason || !requestBlueprintReject(engine, run, node, reason, now, events)) {
     return false
   }

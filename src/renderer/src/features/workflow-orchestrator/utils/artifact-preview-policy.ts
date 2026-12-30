@@ -156,10 +156,34 @@ export function resolvePreviewDirectory(args: {
   sandboxDir?: string | null
   repoPath?: string | null
 }): string {
+  return resolvePreviewPlacement(args).directory
+}
+
+const UNPERSISTED_STATUSES = new Set(['Running', 'WaitingApproval', 'Error', 'Paused'])
+const PRE_RELEASE_PHASES = new Set(['RUNNING', 'WAITING_GATE'])
+
+export function resolvePreviewPlacement(args: {
+  status?: string | null
+  phase?: string | null
+  live?: boolean
+  targetDir?: string | null
+  sandboxDir?: string | null
+  repoPath?: string | null
+  promoted?: boolean
+}): { directory: string; unpersisted: boolean } {
   const target = args.targetDir?.trim() ?? ''
   const sandbox = args.sandboxDir?.trim() ?? ''
   const repo = args.repoPath?.trim() ?? ''
-  return target || repo || sandbox
+  const settled = target || repo || sandbox
+  const distinctSandbox = Boolean(sandbox) && sandbox !== target && sandbox !== repo
+  const phase = args.phase?.trim() ?? ''
+  // Gate write-back has not happened: the file is still in the sandbox, including after the producer node is Done.
+  const beforeWriteBack =
+    PRE_RELEASE_PHASES.has(phase) || (!phase && UNPERSISTED_STATUSES.has(args.status ?? ''))
+  if (!args.promoted && distinctSandbox && beforeWriteBack) {
+    return { directory: sandbox, unpersisted: true }
+  }
+  return { directory: settled, unpersisted: false }
 }
 
 export function resolveMediaDirectory(args: {

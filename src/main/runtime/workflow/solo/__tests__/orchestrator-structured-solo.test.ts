@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentJournalRenderItem } from '../../../../../shared/agent-session/journal/agent-session-journal-types'
 import { applyAgentSessionRecordCommand } from '../../../agent-session/records/agent-session-record-command'
 import { agentSessionRecordFixture } from '../../../../native-chat/testing/agent-session-record-test-fixture'
@@ -442,7 +442,11 @@ describe('orchestrator structured solo index', () => {
     }
     const removed = await solo.deleteThread(first.data.threadId, host)
     expect(removed.ok && removed.data.deleted).toBe(true)
-    expect(host.deleted).toEqual([first.data.sessionId, second.data.sessionId])
+    await vi.waitFor(() => {
+      expect(host.deleted.slice().sort()).toEqual(
+        [first.data.sessionId, second.data.sessionId].sort()
+      )
+    })
     expect(await solo.getThread(first.data.threadId, host)).toBeNull()
     db.solo.markTurnOpen(
       fresh.ok ? fresh.data.threadId : 'missing',

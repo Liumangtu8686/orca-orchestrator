@@ -88,6 +88,13 @@ export class WorkflowBlueprintStore {
       .run(group.groupId, JSON.stringify(group))
   }
 
+  groupHasBlueprints(groupId: string): boolean {
+    const row = this.db
+      .prepare('SELECT 1 AS present FROM workflow_blueprints WHERE group_id = ? LIMIT 1')
+      .get(groupId) as { present: number } | undefined
+    return Boolean(row)
+  }
+
   deleteGroup(id: string): boolean {
     return (
       Number(

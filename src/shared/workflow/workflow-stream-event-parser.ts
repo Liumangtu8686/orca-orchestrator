@@ -168,7 +168,7 @@ export function extractTextFromJsonEvent(evt: Record<string, unknown>): {
       extractStringFromParts(resultObj.response) ||
       extractStringFromParts(resultObj.text) ||
       extractStringFromParts(resultObj.content)
-    return { isProtocol: true, text: resp.trim() || null, deniedNames, toolError }
+    return { isProtocol: true, text: resp.length > 0 ? resp : null, deniedNames, toolError }
   }
 
   // agy step_update event (requires explicit event tag or agy envelope metadata)
@@ -194,7 +194,7 @@ export function extractTextFromJsonEvent(evt: Record<string, unknown>): {
         extractStringFromParts(stepUpdate.content) ||
         extractStringFromParts(msgObj?.content) ||
         extractStringFromParts(msgObj?.text)
-      return { isProtocol: true, text: text.trim() || null, deniedNames, toolError }
+      return { isProtocol: true, text: text.length > 0 ? text : null, deniedNames, toolError }
     }
     return { isProtocol: true, text: null, deniedNames, toolError }
   }
@@ -207,7 +207,7 @@ export function extractTextFromJsonEvent(evt: Record<string, unknown>): {
   ) {
     if (itemObj.type === 'agent_message' || itemObj.type === 'message') {
       const text = extractStringFromParts(itemObj.text) || extractStringFromParts(itemObj.content)
-      return { isProtocol: true, text: text.trim() || null, deniedNames, toolError }
+      return { isProtocol: true, text: text.length > 0 ? text : null, deniedNames, toolError }
     }
     return { isProtocol: true, text: null, deniedNames, toolError }
   }
@@ -215,7 +215,7 @@ export function extractTextFromJsonEvent(evt: Record<string, unknown>): {
   // kiro envelope: only treat data as protocol when accompanied by session/event metadata
   if (dataObj && (hasKiroEnvelope || hasKnownEventTag)) {
     const text = extractStringFromParts(dataObj.text) || extractStringFromParts(dataObj.content)
-    return { isProtocol: true, text: text.trim() || null, deniedNames, toolError }
+    return { isProtocol: true, text: text.length > 0 ? text : null, deniedNames, toolError }
   }
 
   const isProtocol = hasKnownEventTag || hasConvMeta || hasKiroEnvelope || 'denied_actions' in evt
@@ -232,5 +232,5 @@ export function extractTextFromJsonEvent(evt: Record<string, unknown>): {
     extractStringFromParts(evt.content) ||
     extractStringFromParts(msgObj?.content)
 
-  return { isProtocol: true, text: flatText.trim() || null, deniedNames, toolError }
+  return { isProtocol: true, text: flatText.length > 0 ? flatText : null, deniedNames, toolError }
 }

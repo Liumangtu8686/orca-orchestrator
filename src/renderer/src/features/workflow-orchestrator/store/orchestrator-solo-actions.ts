@@ -13,11 +13,12 @@ import type {
 } from '../../../../../shared/workflow/workflow-phase6d-types'
 import { createIdempotencyKey, workflowRpcClient } from '../rpc/workflow-rpc-client'
 import { pickUniqueBlueprintName } from '../utils/blueprint-distill'
+import { omitPendingSoloDeletes } from './orchestrator-optimistic-deletes'
+import { deleteSoloThreadNow } from './orchestrator-solo-delete'
 import type { OrchestratorNotice, OrchestratorStore, PaneId } from './orchestrator-types'
 import {
   cancelOrchestratorNativeTurn,
   disposeOrchestratorSoloSubscriptions,
-  dropOrchestratorSoloSubscription,
   orchestratorSoloFence,
   respondOrchestratorNativePrompt,
   retainOrchestratorSoloSubscription,
@@ -139,7 +140,10 @@ export function createSoloActions({
       set({ soloThreadsLoading: true })
       try {
         const res = await workflowRpcClient.listSoloThreads({ limit: 200 })
-        set({ soloThreads: res.threads ?? [], soloThreadsLoading: false })
+        set({
+          soloThreads: omitPendingSoloDeletes(res.threads ?? []),
+          soloThreadsLoading: false
+        })
       } catch {
         set({ soloThreadsLoading: false })
       }
@@ -382,33 +386,10 @@ export function createSoloActions({
       return true
     },
 
-    deleteSoloThread: async (threadId) =>
-      await withActionGuard(`delete_solo:${threadId}`, async () => {
-        dropOrchestratorSoloSubscription(threadId)
-        const res = await workflowRpcClient.deleteSoloThread({ threadId })
-        if (!res.ok) {
-          set({ notice: makeNotice('error', res.message, res.code) })
-          return false
-        }
-        set((state) => {
-          const nextSnaps = { ...state.soloSnapshotsByThreadId }
-          delete nextSnaps[threadId]
-          const nextSeqs = { ...state.soloLastSeqByThreadId }
-          delete nextSeqs[threadId]
-          const clearPane = (p: OrchestratorStore['panes']['primary']) =>
-            p.soloThreadId === threadId ? { ...p, soloThreadId: null } : p
-          return {
-            soloSnapshotsByThreadId: nextSnaps,
-            soloLastSeqByThreadId: nextSeqs,
-            panes: {
-              primary: clearPane(state.panes.primary),
-              secondary: clearPane(state.panes.secondary)
-            }
-          }
-        })
-        await get().refreshSoloThreads()
-        return true
-      }),
+    deleteSoloThread: (threadId) =>
+      withActionGuard(`delete_solo:${threadId}`, () =>
+        deleteSoloThreadNow(threadId, { get, set, makeNotice, syncStreams })
+      ),
 
     distillSoloSourceToBlueprint: async (source) => {
       const currentBp = get().blueprints.find((b) => b.blueprintId === get().selectedBlueprintId)

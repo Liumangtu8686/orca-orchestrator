@@ -5,7 +5,8 @@ import type { LocalFileContent } from '../../../../../shared/file-content/local-
 import type {
   NodeRuntimeRecord,
   WorkflowNodeDetailResult,
-  WorkflowRunSnapshot
+  WorkflowRunSnapshot,
+  WorkflowRunState
 } from '../../../../../shared/workflow/workflow-types'
 import type { TypedArtifact } from '../../../../../shared/workflow/typed-artifacts'
 import { BlueprintExecutionLive } from '../components/BlueprintExecutionLive'
@@ -112,7 +113,7 @@ const snapshot = {
 } as unknown as WorkflowRunSnapshot
 
 function renderLive(args: {
-  status: 'Running' | 'Done'
+  status: 'Running' | 'Done' | 'WaitingApproval'
   nodeId?: string
   history?: boolean
   chunks?: string[]
@@ -120,18 +121,44 @@ function renderLive(args: {
   changedFiles?: { path: string; status?: string; isBinary?: boolean; sizeBytes?: number }[]
   diff?: string
   summary?: string
+  runState?: WorkflowRunState
+  waitingGate?: boolean
+  sandboxDir?: string
+  repoPath?: string
+  copiedCount?: number
 }) {
+  const repoPath = args.repoPath ?? 'D:\\repo'
+  const liveSnapshot = args.runState
+    ? ({
+        run: { repoPath, state: args.runState },
+        nodes: args.waitingGate
+          ? [{ nodeId: 'gate', status: 'WaitingApproval', approvalPhase: null }]
+          : [],
+        blueprintState: {
+          attempts: [],
+          rejectHistory: [],
+          blueprint: { stages: [] },
+          pendingInput: null,
+          outputPromotion: {
+            targetDir: repoPath,
+            copied: args.copiedCount ? ['window_pose.jpg'] : [],
+            conflicts: [],
+            copiedCount: args.copiedCount ?? 0
+          }
+        }
+      } as unknown as WorkflowRunSnapshot)
+    : snapshot
   return render(
     <BlueprintExecutionLive
       historyReplay={args.history ?? false}
       node={{ ...node, nodeId: args.nodeId ?? node.nodeId }}
-      snapshot={snapshot}
+      snapshot={liveSnapshot}
       runtime={
         {
           status: args.status,
           attemptSeq: 1,
           attemptStartedAt: '2026-01-01T00:00:00.000Z',
-          worktreePath: 'C:\\sandbox\\media',
+          worktreePath: args.sandboxDir ?? 'C:\\sandbox\\media',
           usage: { durationMs: 10, inputTokens: 1, outputTokens: 1, retryCount: 0 }
         } as NodeRuntimeRecord
       }
@@ -160,6 +187,88 @@ function renderLive(args: {
 }
 
 describe('artifact preview drawer', () => {
+  it('previews the staging sandbox until gate release writes the target directory', async () => {
+    installMediaReader()
+    const staging = 'D:\\.orca-wf-stage\\run_gate\\draw-a1'
+    const view = renderLive({
+      status: 'Done',
+      runState: 'Running',
+      waitingGate: true,
+      sandboxDir: staging,
+      repoPath: 'D:\\test-media',
+      artifacts: [
+        {
+          name: 'window_pose.jpg',
+          relativePath: 'D:\\test-media\\window_pose.jpg',
+          mime: 'image/jpeg'
+        }
+      ]
+    })
+    expect(screen.getByTestId('blueprint-staging-badge').textContent).toBe('暂存预览 · 未落盘')
+    expect(screen.getByTestId('blueprint-output-dir').textContent).toBe(staging)
+    await waitFor(() => {
+      expect(reads.some((item) => item.filePath === `${staging}\\window_pose.jpg`)).toBe(true)
+    })
+    expect(reads.some((item) => item.filePath === 'D:\\test-media\\window_pose.jpg')).toBe(false)
+    view.rerender(
+      <BlueprintExecutionLive
+        node={node}
+        snapshot={
+          {
+            run: { repoPath: 'D:\\test-media', state: 'Completed' },
+            nodes: [],
+            blueprintState: {
+              attempts: [],
+              rejectHistory: [],
+              blueprint: { stages: [] },
+              outputPromotion: {
+                targetDir: 'D:\\test-media',
+                copied: ['window_pose.jpg'],
+                conflicts: [],
+                copiedCount: 1
+              }
+            }
+          } as unknown as WorkflowRunSnapshot
+        }
+        runtime={
+          {
+            status: 'Done',
+            attemptSeq: 1,
+            attemptStartedAt: '2026-01-01T00:00:00.000Z',
+            worktreePath: staging,
+            usage: { durationMs: 10, inputTokens: 1, outputTokens: 1, retryCount: 0 }
+          } as NodeRuntimeRecord
+        }
+        detail={
+          {
+            blueprintAttempts: [],
+            manifest: {
+              summary: '执行正文',
+              changedFiles: [],
+              artifacts: [
+                {
+                  name: 'window_pose.jpg',
+                  relativePath: 'window_pose.jpg',
+                  snapshotPath: '',
+                  sha256: 'abc',
+                  sizeBytes: 10,
+                  isBinary: true
+                }
+              ]
+            },
+            diff: { available: false, content: '' },
+            rejectHistory: []
+          } as unknown as WorkflowNodeDetailResult
+        }
+      />
+    )
+    expect(screen.queryByTestId('blueprint-staging-badge')).toBeNull()
+    expect(screen.getByTestId('blueprint-output-dir').textContent).toBe('D:\\test-media')
+    await waitFor(() => {
+      expect(reads.some((item) => item.filePath === 'D:\\test-media\\window_pose.jpg')).toBe(true)
+    })
+  })
+
   it('keeps one diff open at a time and collapses bulk lists to five rows', () => {
     const { rerender } = render(
       <DiffFoldList
@@ -443,8 +552,11 @@ describe('artifact preview drawer', () => {
         liveChunks={['第一段输出', '第二段输出']}
       />
     )
-    expect(scrollTop).toBe(500)
-    expect(screen.getByTestId('blueprint-output-dir').textContent).toBe('D:\\promoted')
+    expect(scrollTop).toBe(0)
+    expect(screen.getByTestId('blueprint-node-live-output').textContent).toContain('执行正文')
+    expect(screen.getByTestId('blueprint-execution-process').textContent).toContain('第二段输出')
+    expect(screen.getByTestId('blueprint-output-dir').textContent).toBe('C:\\sandbox\\media')
+    expect(screen.getByTestId('blueprint-staging-badge').textContent).toBe('暂存预览 · 未落盘')
     scrollTop = 10
     fireEvent.scroll(scroller)
     view.rerender(

@@ -20,6 +20,8 @@ import {
   mergeStagesWithEmptySlots,
   resetBlueprintActionQueues
 } from './orchestrator-blueprint-edit-actions'
+import { deleteBlueprintGroupNow, deleteBlueprintNow } from './orchestrator-blueprint-delete'
+import { omitPendingBlueprintDeletes } from './orchestrator-optimistic-deletes'
 import type { OrchestratorNotice, OrchestratorStore } from './orchestrator-types'
 
 export { mergeStagesWithEmptySlots, resetBlueprintActionQueues }
@@ -135,7 +137,7 @@ export function createBlueprintActions({
           workflowRpcClient.listBlueprints({})
         ])
         const groups = groupRes.groups ?? []
-        const fetchedBlueprints = bpRes.blueprints ?? []
+        const fetchedBlueprints = omitPendingBlueprintDeletes(bpRes.blueprints ?? [])
         const state = get()
         const existingById = new Map(state.blueprints.map((b) => [b.blueprintId, b]))
         const blueprints = fetchedBlueprints.map((fetched) => {
@@ -297,16 +299,7 @@ export function createBlueprintActions({
       return true
     },
 
-    deleteBlueprintGroup: async (groupId) => {
-      const res = await workflowRpcClient.deleteBlueprintGroup({ groupId })
-      if (!res.ok) {
-        set({ notice: makeNotice('error', res.message, res.code) })
-        return false
-      }
-      set({ notice: makeNotice('success', '已删除分组') })
-      await get().refreshBlueprintCatalog()
-      return true
-    },
+    deleteBlueprintGroup: (groupId) => deleteBlueprintGroupNow(groupId, { get, set, makeNotice }),
 
     createBlueprint: async (definition: WorkflowBlueprintDefinition) => {
       const res = await workflowRpcClient.createBlueprint(definition)
@@ -333,40 +326,18 @@ export function createBlueprintActions({
       return created
     },
 
-    deleteBlueprint: async (blueprintId) => {
-      if (blueprintId === DRAFT_BLUEPRINT_ID) {
-        get().discardEmptyBlueprintDraft()
-        return true
-      }
-      const res = await workflowRpcClient.deleteBlueprint({ blueprintId })
-      if (!res.ok) {
-        set({ notice: makeNotice('error', res.message, res.code) })
-        return false
-      }
-      set((state) => {
-        const nextEmpty = { ...state.blueprintEmptyStagesById }
-        delete nextEmpty[blueprintId]
-        const nextActive = { ...state.activeBlueprintRunIdByBlueprintId }
-        delete nextActive[blueprintId]
-        return {
-          blueprintEmptyStagesById: nextEmpty,
-          activeBlueprintRunIdByBlueprintId: nextActive,
-          selectedBlueprintNodeId:
-            state.selectedBlueprintId === blueprintId ? null : state.selectedBlueprintNodeId,
-          notice: makeNotice('success', '已删除工作模式')
-        }
-      })
-      await get().refreshBlueprintCatalog()
-      return true
-    },
+    deleteBlueprint: (blueprintId) =>
+      deleteBlueprintNow(blueprintId, { get, set, makeNotice, syncStreams }),
 
-    runBlueprint: async (blueprintId, inputs, repoPath) =>
+    runBlueprint: async (blueprintId, inputs, repoPath, session) =>
       await withActionGuard(`bp_run:${blueprintId}`, async () => {
         const res = await workflowRpcClient.runBlueprint({
           blueprintId,
           inputs,
           repoPath: repoPath?.trim() ? repoPath.trim() : null,
-          idempotencyKey: createIdempotencyKey('bprun')
+          idempotencyKey: createIdempotencyKey('bprun'),
+          ...(session?.continueFromRunId ? { continueFromRunId: session.continueFromRunId } : {}),
+          ...(session?.replyToRunId ? { replyToRunId: session.replyToRunId } : {})
         })
         if (!res.ok) {
           set({ notice: makeNotice('error', res.message, res.code) })

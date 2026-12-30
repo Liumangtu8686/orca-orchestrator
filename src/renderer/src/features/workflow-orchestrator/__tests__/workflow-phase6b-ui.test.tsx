@@ -7,9 +7,7 @@ import {
   UNGROUPED_BLUEPRINT_GROUP_ID,
   type WorkflowBlueprint,
   type WorkflowBlueprintDefinition,
-  type WorkflowBlueprintGroup,
-  type WorkflowRunListItem,
-  type WorkflowRunSnapshot
+  type WorkflowBlueprintGroup
 } from '../../../../../shared/workflow/workflow-types'
 import { BlueprintSidebar } from '../components/BlueprintSidebar'
 import { BlueprintWorkspaceStage } from '../components/BlueprintWorkspaceStage'
@@ -18,6 +16,11 @@ import { OrchestratorTopBar } from '../components/OrchestratorTopBar'
 import { setWorkflowRpcTransport, type WorkflowRpcTransport } from '../rpc/workflow-rpc-client'
 import { useWorkflowOrchestratorStore } from '../store/orchestrator-store'
 import { DEFAULT_DRAFT_BLUEPRINT_NAME, DRAFT_BLUEPRINT_ID } from '../utils/blueprint-distill'
+import {
+  makeFailedSnapshot,
+  makeRunListItem,
+  makeSampleBlueprint
+} from './workflow-phase6b-ui-fixtures'
 
 vi.mock('@/components/comment-markdown/comment-markdown-lazy', () => ({
   CommentMarkdownAsync: ({ content }: { content: string }) => <div>{content}</div>
@@ -36,192 +39,6 @@ const GROUPS: WorkflowBlueprintGroup[] = [
     updatedAt: NOW
   }
 ]
-
-function makeSampleBlueprint(overrides: Partial<WorkflowBlueprint> = {}): WorkflowBlueprint {
-  return {
-    blueprintId: 'blueprint_dev01',
-    groupId: 'group_dev',
-    name: '研发迭代流',
-    description: '实现、校验与人工放行',
-    isBuiltin: false,
-    revision: 1,
-    sortOrder: 0,
-    createdAt: NOW,
-    updatedAt: NOW,
-    inputs: [
-      { key: 'goal', label: '任务需求', kind: 'textarea', required: true },
-      { key: 'directory', label: '目标仓库（可选）', kind: 'directory', required: false }
-    ],
-    stages: [
-      {
-        stageId: 'stage_impl',
-        title: '代码实现',
-        nodes: [
-          {
-            nodeId: 'implement',
-            title: '核心实现',
-            nodeKind: 'ai',
-            cliId: 'codex',
-            model: 'gpt-6.1-sol',
-            effort: 'high',
-            prompt: '{{input.goal}}',
-            readonly: false,
-            workspacePolicy: 'isolated_worktree',
-            expectedArtifacts: [{ name: 'patch', path: 'patch.diff', required: false }]
-          }
-        ]
-      },
-      {
-        stageId: 'stage_gate',
-        title: '人工拍板',
-        nodes: [
-          {
-            nodeId: 'approve_gate',
-            title: '复核并放行',
-            nodeKind: 'human_gate',
-            rejectPolicy: { targetNodeId: 'implement', maxLoops: 2 }
-          }
-        ]
-      }
-    ],
-    ...overrides
-  }
-}
-
-function makeFailedSnapshot(bp: WorkflowBlueprint): WorkflowRunSnapshot {
-  return {
-    latestSeq: 5,
-    pendingInjections: [],
-    autonomous: null,
-    run: {
-      runId: 'run_hist_fail01',
-      sessionId: 'sess_hist_fail01',
-      threadId: 'run_hist_fail01',
-      roundIndex: 1,
-      title: '历史失败任务',
-      mode: 'dag_workflow',
-      repoPath: 'D:\\repo-demo',
-      baseRef: 'HEAD',
-      baseCommitSha: 'abc123',
-      concurrencyLimit: 1,
-      state: 'Failed',
-      createdAt: NOW,
-      updatedAt: NOW,
-      blueprintId: bp.blueprintId,
-      spec: {
-        schemaVersion: '1.1.0',
-        sessionId: 'sess_hist_fail01',
-        runId: 'run_hist_fail01',
-        title: '历史失败任务',
-        mode: 'dag_workflow',
-        repoPath: 'D:\\repo-demo',
-        baseRef: 'HEAD',
-        concurrencyLimit: 1,
-        globalConstraints: [],
-        nodes: [],
-        edges: []
-      }
-    },
-    nodes: [
-      {
-        runId: 'run_hist_fail01',
-        nodeId: 'implement',
-        status: 'Error',
-        approvalPhase: null,
-        revision: 2,
-        attemptSeq: 1,
-        attemptId: 'att_1',
-        activeExecutionId: null,
-        subTurnSeq: 1,
-        pendingRunIntent: 'none',
-        worktreePath: null,
-        worktreeBranch: null,
-        workspaceIntegrity: 'clean',
-        forced: false,
-        consumedInputs: [],
-        currentManifestId: null,
-        pendingApprovalManifestId: null,
-        promptOverride: null,
-        nativeSessionId: null,
-        usage: { inputTokens: 20, outputTokens: 10, durationMs: 1200, retryCount: 0 },
-        lastError: { code: 'INTERNAL_ERROR', message: '单测执行未通过', recoverable: true },
-        attemptStartedAt: NOW,
-        finishedAt: NOW
-      },
-      {
-        runId: 'run_hist_fail01',
-        nodeId: 'approve_gate',
-        status: 'Idle',
-        approvalPhase: null,
-        revision: 1,
-        attemptSeq: 0,
-        attemptId: null,
-        activeExecutionId: null,
-        subTurnSeq: 0,
-        pendingRunIntent: 'none',
-        worktreePath: null,
-        worktreeBranch: null,
-        workspaceIntegrity: 'clean',
-        forced: false,
-        consumedInputs: [],
-        currentManifestId: null,
-        pendingApprovalManifestId: null,
-        promptOverride: null,
-        nativeSessionId: null,
-        usage: { inputTokens: 0, outputTokens: 0, durationMs: 0, retryCount: 0 },
-        lastError: null,
-        attemptStartedAt: null,
-        finishedAt: null
-      }
-    ],
-    blueprintState: {
-      transitioning: false,
-      blueprintId: bp.blueprintId,
-      blueprint: bp,
-      inputs: { goal: '修复路由解析 bug', directory: 'D:\\repo-demo' },
-      stageIndex: 0,
-      generation: 0,
-      rejectCounts: {},
-      rejectHistory: [],
-      activeRejectEdge: null,
-      rejectReasons: {},
-      pendingReject: null,
-      circuitBreaker: null,
-      gateDecisions: [],
-      attempts: []
-    }
-  }
-}
-
-function makeRunListItem(overrides: Partial<WorkflowRunListItem>): WorkflowRunListItem {
-  return {
-    runId: 'run_hist_fail01',
-    sessionId: 'sess_hist_fail01',
-    threadId: 'run_hist_fail01',
-    roundIndex: 1,
-    title: '历史失败任务',
-    mode: 'dag_workflow',
-    repoPath: 'D:\\repo-demo',
-    state: 'Failed',
-    nodeCount: 2,
-    doneNodeCount: 0,
-    runningNodeCount: 0,
-    errorNodeCount: 1,
-    waitingApprovalCount: 0,
-    waitingGateCount: 0,
-    pausedNodeCount: 0,
-    needsAttention: false,
-    hasError: true,
-    pinned: false,
-    blueprintId: 'blueprint_dev01',
-    primaryCliId: 'codex',
-    primaryModel: 'gpt-6.1-sol',
-    primaryEffort: 'high',
-    createdAt: NOW,
-    updatedAt: NOW,
-    ...overrides
-  }
-}
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -569,27 +386,44 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
   it('always opens clean edit view by default (no fake status, no green checkmarks), surfaces live run banner, and converges bottom bar on replay', async () => {
     const bp = makeSampleBlueprint()
     const failedSnap = makeFailedSnapshot(bp)
-    const failedRunItem = makeRunListItem({ runId: 'run_hist_fail01', state: 'Failed' })
+    failedSnap.run.threadId = 'thread_hist01'
+    const liveSnap = makeFailedSnapshot(bp)
+    liveSnap.run = {
+      ...liveSnap.run,
+      runId: 'run_live_001',
+      threadId: 'thread_hist01',
+      roundIndex: 2,
+      state: 'Running',
+      title: '最新一轮'
+    }
+    liveSnap.nodes = liveSnap.nodes.map((node) => ({
+      ...node,
+      runId: 'run_live_001',
+      status: node.nodeId === 'implement' ? 'Running' : node.status
+    }))
+    const failedRunItem = makeRunListItem({
+      runId: 'run_hist_fail01',
+      threadId: 'thread_hist01',
+      roundIndex: 1,
+      state: 'Failed'
+    })
     const liveRunItem = makeRunListItem({
       runId: 'run_live_001',
+      threadId: 'thread_hist01',
+      roundIndex: 2,
       state: 'Running',
       hasError: false,
       waitingApprovalCount: 0,
       waitingGateCount: 0
     })
-    const runCalls: unknown[] = []
-
     const transport: WorkflowRpcTransport = {
       call: vi.fn(async (method, params) => {
         if (method === 'workflow.blueprint.listRuns') {
           return { runs: [failedRunItem, liveRunItem], total: 2, limit: 50, offset: 0 } as never
         }
         if (method === 'workflow.run.readSnapshot') {
-          return failedSnap as never
-        }
-        if (method === 'workflow.blueprint.run') {
-          runCalls.push(params)
-          return { ok: true, data: { snapshot: failedSnap } } as never
+          const runId = (params as { runId?: string }).runId
+          return (runId === 'run_live_001' ? liveSnap : failedSnap) as never
         }
         return { ok: true, data: {} } as never
       }),
@@ -627,7 +461,7 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
     // Live instance entry is surfaced cleanly in top sub-header
     expect(screen.getByTestId('blueprint-live-run-entry')).toBeTruthy()
 
-    // Selecting the failed historical run enters readonly replay mode
+    // An older turn is a read-only snapshot; the latest turn stays a live workbench.
     await act(async () => {
       await useWorkflowOrchestratorStore
         .getState()
@@ -639,30 +473,27 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
         'run_history'
       )
     })
-    expect(screen.queryByTestId('blueprint-back-to-edit-btn')).toBeNull()
-    // Failed node shows real '未通过', and downstream transition edge stays neutral (NO contradictory green arrow!)
     expect(screen.getByTestId('blueprint-node-status-implement').textContent).toContain('未通过')
     expect(
       screen.getByTestId('blueprint-transition-badge-0').getAttribute('data-transition-state')
     ).toBe('neutral')
-
-    // History replay collapses new-task composer and shows 返回编排 / 再次运行
     expect(screen.queryByTestId('blueprint-composer-input')).toBeNull()
-    expect(screen.getByTestId('blueprint-history-replay-bar')).toBeTruthy()
+    expect(screen.getByTestId('session-command-bar').getAttribute('data-mode')).toBe('snapshot')
+    expect(screen.getByTestId('session-command-prompt').textContent).toContain(
+      '正在查看第 1 轮快照'
+    )
+    expect(screen.getByTestId('session-turn-1').textContent).toContain('第 1 轮')
+    expect(screen.getByTestId('session-turn-2').textContent).toContain('第 2 轮 · 最新')
 
-    // Clicking 再次运行 dispatches with historical inputs & repoPath
-    fireEvent.click(screen.getByTestId('blueprint-rerun-btn'))
+    fireEvent.click(screen.getByTestId('session-return-latest-btn'))
     await waitFor(() => {
-      expect(runCalls).toHaveLength(1)
+      expect(screen.getByTestId('blueprint-workspace-stage').getAttribute('data-view-mode')).toBe(
+        'run_live'
+      )
     })
-    expect(runCalls[0]).toMatchObject({
-      blueprintId: bp.blueprintId,
-      inputs: { goal: '修复路由解析 bug', directory: 'D:\\repo-demo' },
-      repoPath: 'D:\\repo-demo'
-    })
+    expect(screen.getByTestId('session-command-bar').getAttribute('data-mode')).toBe('running')
 
-    // Clicking 返回编排 restores clean edit view and shared ComposerCapsule
-    fireEvent.click(screen.getByTestId('blueprint-replay-back-btn'))
+    fireEvent.click(screen.getByTestId('blueprint-back-to-edit-btn'))
     await waitFor(() => {
       expect(screen.getByTestId('blueprint-workspace-stage').getAttribute('data-view-mode')).toBe(
         'edit'

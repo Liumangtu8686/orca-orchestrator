@@ -22,6 +22,7 @@ import {
   realpathAcrossWslDriveMount,
   windowsFsPath
 } from '../../wsl/filesystem/wsl-unc-drive-fs-path'
+import { isWorkflowStagingMediaPath } from './workflow-staging-preview-allow'
 import { resolveProjectFolderLinkPath } from './project-folder-link-path'
 
 const USER_FILE_NEEDS_ABSOLUTE_PATH_MESSAGE =
@@ -274,6 +275,14 @@ export async function resolveLocalRequestPath(
   }
   if (typeof targetPath !== 'string') {
     throw new Error(PATH_ACCESS_DENIED_MESSAGE)
+  }
+  // `.orca-wf-stage` is a hidden sibling of the target. A root-prefix check against the target must not decide this read.
+  if (
+    operation === 'read' &&
+    fileAccess.kind === 'user-file' &&
+    isWorkflowStagingMediaPath(targetPath)
+  ) {
+    return resolveUserNamedLocalPath(targetPath, store)
   }
   // Device names must be refused before any automatic load, even inside projects.
   const automaticLoad = fileAccess.kind === 'document-resource' || fileAccess.kind === 'chat-image'

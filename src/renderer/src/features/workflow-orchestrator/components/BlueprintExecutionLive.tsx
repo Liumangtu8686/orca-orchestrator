@@ -1,21 +1,16 @@
 import React from 'react'
 import {
   firstNonBlank,
-  foldLiveStreamText,
   isLiveAttemptStatus,
   liveRoundLabel,
   preferAttemptList,
   resolveAttemptDurationMs
 } from '../../../../../shared/workflow/blueprint-live-attempt'
-import { displayToolName } from '../../../../../shared/workflow/tool-display-name'
+import { projectExecutionView } from '../../../../../shared/workflow/execution-display'
 import {
   extractVerdict,
   projectNodeArtifacts
 } from '../../../../../shared/workflow/typed-artifacts'
-import {
-  executionPulseLabel,
-  splitWorkflowStreamChannels
-} from '../../../../../shared/workflow/workflow-stream-channels'
 import { formatFriendlyWorkflowError } from '../../../../../shared/workflow/workflow-error-copy'
 import { cleanStructuredStreamText } from '../../../../../shared/workflow/workflow-output-sanitizer'
 import { stripCliStartupNoiseChunks } from '../../../../../shared/workflow/cli-startup-noise'
@@ -25,12 +20,14 @@ import type {
   WorkflowNodeDetailResult,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
-import { resolveMediaDirectory, resolvePreviewDirectory } from '../utils/artifact-preview-policy'
+import { deriveSessionPhase } from '../../../../../shared/workflow/session-model'
+import { resolveMediaDirectory, resolvePreviewPlacement } from '../utils/artifact-preview-policy'
 import { mergeHistoryRounds } from '../utils/blueprint-history-rounds'
 import { ArtifactPreviewPane } from './artifact-preview/ArtifactPreviewPane'
+import { ExecutionProcessDisclosure } from './ExecutionProcessDisclosure'
 import { formatDurationMs, nodeStatusLabel } from './status-helpers'
-import { SoloThinkingBlock } from './SoloThinkingBlock'
 import { useLiveClock } from './use-live-clock'
+import { useStepActivity } from './use-step-activity'
 
 const EMPTY_CHUNKS: readonly string[] = []
 
@@ -76,8 +73,9 @@ export function BlueprintExecutionLive({
   const shownAttemptSeq = liveAttempt ? runtime?.attemptSeq : attempts.at(-1)?.attemptSeq
   const priorAttempts = attempts.filter((attempt) => attempt.attemptSeq !== shownAttemptSeq)
   const visibleChunks = stripCliStartupNoiseChunks(liveChunks)
-  const channels = splitWorkflowStreamChannels(visibleChunks)
-  const foldedLive = foldLiveStreamText(visibleChunks).trim()
+  const running = Boolean(runtime?.status === 'Running' && !historyReplay)
+  const errored = runtime?.status === 'Error'
+  const step = useStepActivity(visibleChunks, running, nowMs)
   const titleById = new Map(
     (bpState?.blueprint.stages ?? []).flatMap((stage) =>
       stage.nodes.map((item) => [item.nodeId, item.title] as const)
@@ -88,47 +86,63 @@ export function BlueprintExecutionLive({
     rejectHistory,
     (nodeId) => titleById.get(nodeId) ?? nodeId
   )
-  const rawCleanedSummary = cleanStructuredStreamText(
-    runtime?.status === 'Error'
-      ? firstNonBlank(
-          runtime.lastError?.message,
-          detail?.manifest?.summary,
-          attempts.at(-1)?.summary
-        )
-      : firstNonBlank(detail?.manifest?.summary, attempts.at(-1)?.summary)
+  const storedSummary = cleanStructuredStreamText(
+    firstNonBlank(detail?.manifest?.summary, attempts.at(-1)?.summary)
   )
-  const cleanedSummary =
-    runtime?.status === 'Error' && node.nodeKind === 'ai'
-      ? formatFriendlyWorkflowError(rawCleanedSummary, node.cliId).message
-      : rawCleanedSummary
-  const body = liveAttempt
-    ? channels.body || foldedLive
-    : cleanedSummary || channels.body || foldedLive
-  const verdict = extractVerdict(`${cleanedSummary}\n${channels.body}`)
+  const errorText = errored
+    ? node.nodeKind === 'ai'
+      ? formatFriendlyWorkflowError(
+          firstNonBlank(runtime?.lastError?.message, storedSummary),
+          node.cliId
+        ).message
+      : firstNonBlank(runtime?.lastError?.message, storedSummary)
+    : null
+  const view = projectExecutionView({
+    chunks: visibleChunks,
+    phase: running ? 'running' : errored ? 'error' : 'settled',
+    settledText: storedSummary,
+    errorMessage: errorText
+  })
+  const body = view.summary
+  const verdict = extractVerdict(`${storedSummary}\n${view.fullText}`)
   const diffContent = detail?.diff?.available ? detail.diff.content : ''
   const artifacts = projectNodeArtifacts({
     nodeId: node.nodeId,
     nodeTitle: node.title,
     nodeKind: node.nodeKind,
-    summary: body,
+    summary: view.fullText || storedSummary,
     diffContent,
     changedFiles: detail?.manifest?.changedFiles,
     artifacts: detail?.manifest?.artifacts ?? attempts.at(-1)?.artifacts ?? []
   })
-  const toolLabel = channels.toolStatus ? displayToolName(channels.toolStatus) : null
-  const pulse = toolLabel ? null : executionPulseLabel(liveAttempt, channels)
   const previewLive = Boolean(liveAttempt && !historyReplay)
-  const outputDir = resolvePreviewDirectory({
-    live: previewLive,
-    targetDir: bpState?.outputPromotion?.targetDir,
+  const promotion = bpState?.outputPromotion
+  const waitingGateCount = (snapshot?.nodes ?? []).filter(
+    (item) => item.status === 'WaitingApproval' && item.approvalPhase === null
+  ).length
+  const phase = snapshot?.run?.state
+    ? deriveSessionPhase({
+        state: snapshot.run.state,
+        waitingGateCount,
+        waitingUserReply: Boolean(bpState?.pendingInput)
+      })
+    : null
+  const placement = resolvePreviewPlacement({
+    status: runtime?.status,
+    phase,
+    targetDir: promotion?.targetDir,
     sandboxDir: runtime?.worktreePath,
-    repoPath: snapshot?.run?.repoPath
+    repoPath: snapshot?.run?.repoPath,
+    promoted: (promotion?.copiedCount ?? 0) > 0 || (promotion?.copied?.length ?? 0) > 0
   })
-  const mediaDir = resolveMediaDirectory({
-    live: previewLive,
-    displayDir: outputDir,
-    sandboxDir: runtime?.worktreePath
-  })
+  const outputDir = placement.directory
+  const mediaDir = placement.unpersisted
+    ? outputDir
+    : resolveMediaDirectory({
+        live: previewLive,
+        displayDir: outputDir,
+        sandboxDir: runtime?.worktreePath
+      })
   const outputConflicts = bpState?.outputPromotion?.conflicts ?? []
   const executor =
     node.nodeKind === 'ai'
@@ -155,7 +169,9 @@ export function BlueprintExecutionLive({
             className={
               verdict === 'PASS'
                 ? 'inline-flex w-fit items-center rounded-full bg-[#10B981]/15 px-2.5 py-1 text-xs font-semibold text-[#34D399]'
-                : 'inline-flex w-fit items-center rounded-full bg-[#EF4444]/15 px-2.5 py-1 text-xs font-semibold text-[#FCA5A5]'
+                : verdict === 'NEEDS_INPUT'
+                  ? 'inline-flex w-fit items-center rounded-full bg-[#F59E0B]/15 px-2.5 py-1 text-xs font-semibold text-[#FCD34D]'
+                  : 'inline-flex w-fit items-center rounded-full bg-[#EF4444]/15 px-2.5 py-1 text-xs font-semibold text-[#FCA5A5]'
             }
           >
             VERDICT: {verdict}
@@ -172,18 +188,17 @@ export function BlueprintExecutionLive({
           <span className="min-w-0 truncate">{executor}</span>
           {node.nodeKind === 'ai' && node.readonly ? <span className="shrink-0">只读</span> : null}
         </div>
-        {channels.thinking ? (
-          <SoloThinkingBlock
-            text={channels.thinking}
-            assistantStarted={!liveAttempt || Boolean(body)}
-            frozenMs={0}
-          />
-        ) : null}
-        {toolLabel ? (
-          <div data-testid="blueprint-tool-status" className="text-[11px] text-[#7DD3FC]">
-            工具 · {toolLabel}
+        {running ? (
+          <div data-testid="blueprint-step-activity" className="text-[11px] text-[#7DD3FC]">
+            {step.line}
           </div>
         ) : null}
+        {running && step.warning ? (
+          <div data-testid="blueprint-silence-warning" className="text-[11px] text-[#FCD34D]">
+            {step.warning}
+          </div>
+        ) : null}
+        <ExecutionProcessDisclosure items={view.timeline} />
         {historyRounds.length > 0 ? (
           <details
             data-testid="blueprint-history-rounds"
@@ -236,7 +251,8 @@ export function BlueprintExecutionLive({
         live={liveAttempt && !historyReplay}
         historyReplay={historyReplay}
         testId={liveAttempt ? 'blueprint-node-live-output' : 'blueprint-node-settled-output'}
-        pulse={pulse}
+        pulse={null}
+        unpersisted={placement.unpersisted}
       />
     </div>
   )

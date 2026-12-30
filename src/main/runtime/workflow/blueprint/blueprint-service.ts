@@ -25,6 +25,8 @@ import { executeIdempotentMutation } from '../engine/workflow-mutation-receipt'
 import { adaptBuiltinBlueprintClis } from './blueprint-builtins'
 import { decideBlueprintGate } from './blueprint-gate'
 import { instantiateBlueprintRun } from './blueprint-instantiation'
+import { openNextSessionTurn, resumeSessionInput } from '../session/session-lifecycle'
+import { primaryInstruction } from '#shared/workflow/session-model'
 
 export class WorkflowBlueprintService {
   constructor(
@@ -140,7 +142,7 @@ export class WorkflowBlueprintService {
   }
 
   deleteGroup(groupId: string): WorkflowMutationResult<{ deleted: boolean }> {
-    if (this.engine.db.blueprints.listBlueprints(groupId).length) {
+    if (this.engine.db.blueprints.groupHasBlueprints(groupId)) {
       return failMutation(
         'INVALID_STATE_TRANSITION',
         'Move or delete blueprints before deleting their group'
@@ -286,11 +288,30 @@ export class WorkflowBlueprintService {
         if (cliCheckError) {
           return cliCheckError
         }
+        if (params.replyToRunId) {
+          const resumed = await resumeSessionInput(
+            this.engine,
+            params.replyToRunId,
+            primaryInstruction(params.inputs)
+          )
+          if (!resumed.ok) {
+            return resumed
+          }
+          return { ok: true, data: { snapshot: this.readSnapshot(params.replyToRunId)! } }
+        }
         let runId: string
-        try {
-          runId = await instantiateBlueprintRun(this.engine, blueprint, params)
-        } catch (error) {
-          return failMutation('SCHEMA_VALIDATION_FAILED', String(error))
+        if (params.continueFromRunId) {
+          const opened = await openNextSessionTurn(this.engine, blueprint, params)
+          if (!opened.ok) {
+            return opened
+          }
+          runId = opened.data.runId
+        } else {
+          try {
+            runId = await instantiateBlueprintRun(this.engine, blueprint, params)
+          } catch (error) {
+            return failMutation('SCHEMA_VALIDATION_FAILED', String(error))
+          }
         }
         await this.engine.pumpScheduler(runId)
         return { ok: true, data: { snapshot: this.readSnapshot(runId)! } }

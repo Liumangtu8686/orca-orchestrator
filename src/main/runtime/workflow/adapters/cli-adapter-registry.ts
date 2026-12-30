@@ -23,6 +23,7 @@ import type {
 } from './cli-adapter-types'
 import { createAgyAdapter, createCodexAdapter, createKiroAdapter } from './cli-builtin-adapters'
 import { createCursorAdapter, createGrokAdapter } from './cli-grok-cursor-adapters'
+import { resolveCliKillDelayMs } from './cli-kill-delay'
 import {
   MAX_LOG_CHUNK_BYTES,
   TAIL_LIMIT_CHARS,
@@ -399,8 +400,12 @@ function launchContainedProcess(
   child.stdout?.on('data', (d: Buffer) => handleLines('stdout', outBuf, d))
   child.stderr?.on('data', (d: Buffer) => handleLines('stderr', errBuf, d))
 
-  const remainingHardMs = Math.max(1000, req.hardDeadlineMs - Date.now())
-  const effectiveTimeoutMs = Math.min(req.turnTimeoutMs, remainingHardMs)
+  const effectiveTimeoutMs = resolveCliKillDelayMs({
+    nowMs: Date.now(),
+    turnTimeoutMs: req.turnTimeoutMs,
+    hardDeadlineMs: req.hardDeadlineMs,
+    armTurnTimeout: req.armTurnTimeout !== false
+  })
   const timer = setTimeout(() => {
     timedOut = true
     void terminate()

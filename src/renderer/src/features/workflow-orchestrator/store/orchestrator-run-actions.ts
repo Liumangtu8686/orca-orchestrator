@@ -8,6 +8,7 @@ import {
   buildSingleChatCreateParams,
   resolveEmptyDispatchFallback
 } from './orchestrator-draft-helpers'
+import { holdRunDelete, releaseRunDelete } from './orchestrator-optimistic-deletes'
 import type {
   DraftAttachment,
   OrchestratorNotice,
@@ -27,6 +28,91 @@ type RunActionDeps = {
   getPaneEpoch: (paneId: PaneId) => number
   syncStreams: () => void
   withInitialAttachmentRefs: (text: string, attachments: DraftAttachment[]) => string
+}
+
+function pickOwned<T>(record: Record<string, T>, ids: ReadonlySet<string>): Record<string, T> {
+  const next: Record<string, T> = {}
+  for (const id of ids) {
+    if (Object.hasOwn(record, id)) {
+      next[id] = record[id]!
+    }
+  }
+  return next
+}
+
+function detailsForRuns(
+  state: Pick<OrchestratorStore, 'nodeDetailsByKey'>,
+  ids: ReadonlySet<string>
+): OrchestratorStore['nodeDetailsByKey'] {
+  const next: OrchestratorStore['nodeDetailsByKey'] = {}
+  for (const [key, value] of Object.entries(state.nodeDetailsByKey)) {
+    if (ids.has(key.split('::')[0] ?? '')) {
+      next[key] = value
+    }
+  }
+  return next
+}
+
+function stripRunIds(
+  state: OrchestratorStore,
+  ids: ReadonlySet<string>
+): Partial<OrchestratorStore> {
+  const snapshotsByRunId = { ...state.snapshotsByRunId }
+  const boardByRunId = { ...state.boardByRunId }
+  const trackExpandedByRunId = { ...state.trackExpandedByRunId }
+  for (const id of ids) {
+    delete snapshotsByRunId[id]
+    delete boardByRunId[id]
+    delete trackExpandedByRunId[id]
+  }
+  const nodeDetailsByKey: OrchestratorStore['nodeDetailsByKey'] = {}
+  for (const [key, value] of Object.entries(state.nodeDetailsByKey)) {
+    if (!ids.has(key.split('::')[0] ?? '')) {
+      nodeDetailsByKey[key] = value
+    }
+  }
+  const removedCount = state.runs.reduce((count, run) => count + (ids.has(run.runId) ? 1 : 0), 0)
+  return {
+    runs: state.runs.filter((run) => !ids.has(run.runId)),
+    runsTotal: Math.max(0, state.runsTotal - removedCount),
+    snapshotsByRunId,
+    boardByRunId,
+    trackExpandedByRunId,
+    nodeDetailsByKey,
+    boardDrawerRunId:
+      state.boardDrawerRunId && ids.has(state.boardDrawerRunId) ? null : state.boardDrawerRunId,
+    inspectorTarget:
+      state.inspectorTarget && ids.has(state.inspectorTarget.runId) ? null : state.inspectorTarget,
+    applyModalTarget:
+      state.applyModalTarget && ids.has(state.applyModalTarget.runId)
+        ? null
+        : state.applyModalTarget
+  }
+}
+
+function mergeRemovedRuns(
+  current: OrchestratorStore['runs'],
+  removed: OrchestratorStore['runs']
+): OrchestratorStore['runs'] {
+  const seen = new Set(current.map((run) => run.runId))
+  const next = current.slice()
+  for (const run of removed) {
+    if (!seen.has(run.runId)) {
+      next.push(run)
+    }
+  }
+  return next
+}
+
+function restoreClosedPane(
+  current: OrchestratorStore['panes']['primary'],
+  previous: OrchestratorStore['panes']['primary'],
+  ids: ReadonlySet<string>
+): OrchestratorStore['panes']['primary'] {
+  if (!previous.runId || !ids.has(previous.runId) || current.runId !== null) {
+    return current
+  }
+  return previous
 }
 
 export function createRunActions({
@@ -281,65 +367,100 @@ export function createRunActions({
 
     deleteRunThread: async (runId, includeThread = true) =>
       await withActionGuard(`delete_run:${runId}`, async () => {
-        const res = await workflowRpcClient.deleteRun({ runId, includeThread })
-        if (!res.ok) {
-          set({ notice: makeNotice('error', res.message, res.code) })
-          return false
+        const before = get()
+        const root = before.runs.find((run) => run.runId === runId)
+        const threadKey = root ? root.threadId || root.runId : runId
+        const removedRuns = (
+          includeThread
+            ? before.runs.filter(
+                (run) => (run.threadId || run.runId) === threadKey || run.runId === runId
+              )
+            : before.runs.filter((run) => run.runId === runId)
+        ).slice()
+        const removedIds = new Set(removedRuns.map((run) => run.runId))
+        if (removedIds.size === 0) {
+          removedIds.add(runId)
         }
-        const deletedIds = new Set(
-          res.data.deletedRunIds.length > 0 ? res.data.deletedRunIds : [runId]
-        )
+        for (const id of removedIds) {
+          holdRunDelete(id)
+        }
         const affectedPanes: { paneId: PaneId; mode: 'single_chat' | 'dag_workflow' }[] = []
-        const curState = get()
         for (const pid of ['primary', 'secondary'] as const) {
-          const pRunId = curState.panes[pid].runId
-          if (pRunId && deletedIds.has(pRunId)) {
-            const snapMode = curState.snapshotsByRunId[pRunId]?.snapshot.run.mode
-            affectedPanes.push({ paneId: pid, mode: snapMode ?? curState.panes[pid].draft.mode })
+          const paneRunId = before.panes[pid].runId
+          if (paneRunId && removedIds.has(paneRunId)) {
+            const snapMode = before.snapshotsByRunId[paneRunId]?.snapshot.run.mode
+            affectedPanes.push({
+              paneId: pid,
+              mode: snapMode ?? before.panes[pid].draft.mode
+            })
           }
         }
-        set((state) => {
-          const nextSnaps = { ...state.snapshotsByRunId }
-          const nextBoards = { ...state.boardByRunId }
-          const nextExpanded = { ...state.trackExpandedByRunId }
-          for (const id of deletedIds) {
-            delete nextSnaps[id]
-            delete nextBoards[id]
-            delete nextExpanded[id]
-          }
-          const nextDetails: typeof state.nodeDetailsByKey = {}
-          for (const [key, val] of Object.entries(state.nodeDetailsByKey)) {
-            const ownerRun = key.split('::')[0]
-            if (!deletedIds.has(ownerRun)) {
-              nextDetails[key] = val
-            }
-          }
-          return {
-            runs: state.runs.filter((r) => !deletedIds.has(r.runId)),
-            runsTotal: Math.max(0, state.runsTotal - deletedIds.size),
-            snapshotsByRunId: nextSnaps,
-            boardByRunId: nextBoards,
-            trackExpandedByRunId: nextExpanded,
-            nodeDetailsByKey: nextDetails,
-            boardDrawerRunId:
-              state.boardDrawerRunId && deletedIds.has(state.boardDrawerRunId)
-                ? null
-                : state.boardDrawerRunId,
-            inspectorTarget:
-              state.inspectorTarget && deletedIds.has(state.inspectorTarget.runId)
-                ? null
-                : state.inspectorTarget,
-            applyModalTarget:
-              state.applyModalTarget && deletedIds.has(state.applyModalTarget.runId)
-                ? null
-                : state.applyModalTarget
-          }
-        })
+        const panesBefore = {
+          primary: before.panes.primary,
+          secondary: before.panes.secondary
+        }
+        set((state) => stripRunIds(state, removedIds))
         for (const affected of affectedPanes) {
           get().startNewDraftInPane(affected.paneId, affected.mode)
         }
         syncStreams()
-        void get().refreshRuns()
+
+        const restore = (message: string, code?: WorkflowErrorCode): void => {
+          for (const id of removedIds) {
+            releaseRunDelete(id)
+          }
+          set((state) => {
+            const runs = mergeRemovedRuns(state.runs, removedRuns)
+            return {
+              runs,
+              runsTotal: state.runsTotal + (runs.length - state.runs.length),
+              snapshotsByRunId: {
+                ...state.snapshotsByRunId,
+                ...pickOwned(before.snapshotsByRunId, removedIds)
+              },
+              boardByRunId: {
+                ...state.boardByRunId,
+                ...pickOwned(before.boardByRunId, removedIds)
+              },
+              trackExpandedByRunId: {
+                ...state.trackExpandedByRunId,
+                ...pickOwned(before.trackExpandedByRunId, removedIds)
+              },
+              nodeDetailsByKey: {
+                ...state.nodeDetailsByKey,
+                ...detailsForRuns(before, removedIds)
+              },
+              panes: {
+                primary: restoreClosedPane(state.panes.primary, panesBefore.primary, removedIds),
+                secondary: restoreClosedPane(
+                  state.panes.secondary,
+                  panesBefore.secondary,
+                  removedIds
+                )
+              },
+              notice: makeNotice('error', message, code)
+            }
+          })
+        }
+
+        let res: Awaited<ReturnType<typeof workflowRpcClient.deleteRun>>
+        try {
+          res = await workflowRpcClient.deleteRun({ runId, includeThread })
+        } catch (err) {
+          restore(err instanceof Error ? err.message : '删除会话失败')
+          return false
+        }
+        if (!res.ok) {
+          restore(res.message, res.code)
+          return false
+        }
+        const extraIds = res.data.deletedRunIds.filter((id) => !removedIds.has(id))
+        for (const id of extraIds) {
+          holdRunDelete(id)
+        }
+        if (extraIds.length > 0) {
+          set((state) => stripRunIds(state, new Set(extraIds)))
+        }
         return true
       })
   }

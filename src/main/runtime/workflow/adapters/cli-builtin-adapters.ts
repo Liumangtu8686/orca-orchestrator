@@ -414,7 +414,7 @@ export function createAgyAdapter(): CliAdapter {
             isAgyEvent ||
             sessionId ||
             deniedActions.length > 0 ||
-            (typeof text === 'string' && text.trim()) ||
+            (typeof text === 'string' && text.length > 0) ||
             typeof inputTokens === 'number' ||
             typeof outputTokens === 'number'
           ) {
@@ -423,7 +423,7 @@ export function createAgyAdapter(): CliAdapter {
                 ? { isProtocolEvent: true }
                 : {}),
               ...(typeof sessionId === 'string' && sessionId ? { sessionId } : {}),
-              ...(typeof text === 'string' && text.trim() ? { assistantText: text } : {}),
+              ...(typeof text === 'string' && text.length > 0 ? { assistantText: text } : {}),
               ...(deniedActions.length > 0 ? { deniedActions } : {}),
               ...(typeof inputTokens === 'number' || typeof outputTokens === 'number'
                 ? {

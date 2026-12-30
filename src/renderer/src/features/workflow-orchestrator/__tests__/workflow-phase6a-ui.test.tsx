@@ -128,7 +128,7 @@ function makeGateWaitingSnapshot(): WorkflowRunSnapshot {
       baseRef: null,
       baseCommitSha: null,
       concurrencyLimit: 2,
-      state: 'Blocked',
+      state: 'Running',
       createdAt: NOW,
       updatedAt: NOW,
       blueprintId: MOCK_BLUEPRINT.blueprintId,
@@ -496,7 +496,7 @@ describe('Phase 6A UI: Auto-layout state machine, dual-mode sidebar isolation, g
 
     expect(screen.queryByTestId('blueprint-steward-banner')).toBeNull()
     expect(screen.getByTestId('blueprint-feedback-track')).toBeTruthy()
-    expect(screen.getByTestId('blueprint-header-status-pill').textContent).toContain('等待人工拍板')
+    expect(screen.getByTestId('blueprint-header-status-pill').textContent).toContain('待拍板')
 
     expect(screen.queryByTestId('gate-comment-input-approve_diff')).toBeNull()
     expect(screen.queryByTestId('gate-approve-btn-approve_diff')).toBeNull()

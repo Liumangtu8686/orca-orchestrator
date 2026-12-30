@@ -46,7 +46,13 @@ function textOf(value: unknown): string {
   return ''
 }
 
-type StreamPiece = { body: string; thinking: string; tool: string | null }
+type StreamPiece = { body: string; thinking: string; tool: string | null; partial: boolean }
+
+export type WorkflowChunkRead =
+  | { kind: 'thinking'; text: string }
+  | { kind: 'tool'; name: string }
+  | { kind: 'text'; text: string; partial: boolean }
+  | { kind: 'skip' }
 
 function pieceFromJson(evt: Record<string, unknown>): StreamPiece | null {
   const tag = (
@@ -56,20 +62,21 @@ function pieceFromJson(evt: Record<string, unknown>): StreamPiece | null {
   if (tag === 'thinking' || tag === 'reasoning' || sessionUpdate === 'agent_thought_chunk') {
     const thinking =
       textOf(evt.text) || textOf(evt.content) || textOf(evt.delta) || textOf(evt.message)
-    return thinking.trim()
-      ? { body: '', thinking, tool: null }
-      : { body: '', thinking: '', tool: null }
+    return thinking.length > 0
+      ? { body: '', thinking, tool: null, partial: true }
+      : { body: '', thinking: '', tool: null, partial: true }
   }
   if (tag === 'tool_use' || tag === 'tool_call' || tag === 'tool_call_update') {
     const name =
       (typeof evt.name === 'string' && evt.name) || textOf(asRecord(evt.tool)?.name) || ''
-    return { body: '', thinking: '', tool: normalizeToolChannelName(name) }
+    return { body: '', thinking: '', tool: normalizeToolChannelName(name), partial: true }
   }
   if (tag === 'assistant' || sessionUpdate === 'agent_message_chunk') {
     const msg = asRecord(evt.message)
     const body =
       textOf(msg?.content) || textOf(evt.text) || textOf(evt.delta) || textOf(evt.content)
-    return { body, thinking: '', tool: null }
+    const partial = evt.partial !== false
+    return { body, thinking: '', tool: null, partial }
   }
   const item = asRecord(evt.item)
   if (
@@ -78,62 +85,85 @@ function pieceFromJson(evt: Record<string, unknown>): StreamPiece | null {
     (tag === 'item.completed' || tag === 'item.started')
   ) {
     if (item.type === 'reasoning' || item.type === 'agent_thought') {
-      return { body: '', thinking: textOf(item.text) || textOf(item.content), tool: null }
+      return {
+        body: '',
+        thinking: textOf(item.text) || textOf(item.content),
+        tool: null,
+        partial: true
+      }
     }
     if (item.type === 'agent_message' || item.type === 'message') {
-      return { body: textOf(item.text) || textOf(item.content), thinking: '', tool: null }
+      return {
+        body: textOf(item.text) || textOf(item.content),
+        thinking: '',
+        tool: null,
+        partial: evt.partial !== false
+      }
     }
     if (item.type.includes('tool')) {
       const name = typeof item.name === 'string' ? item.name : item.type
-      return { body: '', thinking: '', tool: normalizeToolChannelName(name) }
+      return { body: '', thinking: '', tool: normalizeToolChannelName(name), partial: true }
     }
   }
   return null
 }
 
+export function readWorkflowChunk(chunk: string): WorkflowChunkRead {
+  if (!chunk) {
+    return { kind: 'skip' }
+  }
+  const trimmed = chunk.trim()
+  if (!trimmed) {
+    return { kind: 'text', text: chunk, partial: true }
+  }
+  if (!trimmed.startsWith('{')) {
+    return { kind: 'text', text: chunk, partial: true }
+  }
+  try {
+    const rec = asRecord(JSON.parse(trimmed) as unknown)
+    const parsed = rec ? pieceFromJson(rec) : null
+    if (!parsed) {
+      return { kind: 'text', text: chunk, partial: true }
+    }
+    if (parsed.thinking.length > 0) {
+      return { kind: 'thinking', text: parsed.thinking }
+    }
+    if (parsed.tool) {
+      return { kind: 'tool', name: parsed.tool }
+    }
+    if (parsed.body.length > 0) {
+      return { kind: 'text', text: parsed.body, partial: parsed.partial }
+    }
+    return { kind: 'skip' }
+  } catch {
+    return { kind: 'text', text: chunk, partial: true }
+  }
+}
+
 export function splitWorkflowStreamChannels(chunks: readonly string[]): WorkflowStreamChannels {
-  const bodyParts: string[] = []
+  const bodyParts: { text: string; partial: boolean }[] = []
   const thinkingParts: string[] = []
   let toolStatus: string | null = null
   let bodyEvents = 0
   for (const chunk of chunks) {
-    if (!chunk) {
+    const read = readWorkflowChunk(chunk)
+    if (read.kind === 'skip') {
       continue
     }
-    const trimmed = chunk.trim()
-    if (!trimmed) {
-      bodyParts.push(chunk)
-      bodyEvents += 1
+    if (read.kind === 'thinking') {
+      thinkingParts.push(read.text)
       continue
     }
-    let parsed: StreamPiece | null = null
-    if (trimmed.startsWith('{')) {
-      try {
-        const rec = asRecord(JSON.parse(trimmed) as unknown)
-        parsed = rec ? pieceFromJson(rec) : null
-      } catch {
-        parsed = null
-      }
-    }
-    if (!parsed) {
-      bodyParts.push(chunk)
-      bodyEvents += 1
+    if (read.kind === 'tool') {
+      toolStatus = read.name
       continue
     }
-    if (parsed.thinking.trim()) {
-      thinkingParts.push(parsed.thinking)
-    }
-    if (parsed.body.length > 0) {
-      bodyParts.push(parsed.body)
-      bodyEvents += 1
-    }
-    if (parsed.tool) {
-      toolStatus = parsed.tool
-    }
+    bodyParts.push({ text: read.text, partial: read.partial })
+    bodyEvents += 1
   }
   return {
-    body: foldAssistantPieces(bodyParts.map((text) => ({ text, partial: true }))).trim(),
-    thinking: foldLiveStreamText(thinkingParts).trim(),
+    body: foldAssistantPieces(bodyParts),
+    thinking: foldLiveStreamText(thinkingParts),
     toolStatus,
     incrementalBody: bodyEvents > 1
   }

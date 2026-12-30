@@ -106,6 +106,12 @@ export type BlueprintOutputPromotion = {
   copiedCount: number
   retainedSandboxes?: string[]
 }
+export type BlueprintPendingInput = {
+  nodeId: string
+  targetNodeId: string
+  question: string
+  createdAt: string
+}
 export type BlueprintRuntimeState = {
   transitioning: boolean
   blueprintId: string
@@ -123,6 +129,10 @@ export type BlueprintRuntimeState = {
   attempts: BlueprintNodeAttempt[]
   workspaceTrack?: 'isolated' | 'direct'
   outputPromotion?: BlueprintOutputPromotion
+  pendingInput?: BlueprintPendingInput | null
+  sessionHold?: 'blocked' | null
+  blockedIntent?: string | null
+  rollingContext?: string | null
 }
 export type WorkflowBlueprintRunParams = {
   blueprintId: string
@@ -130,6 +140,8 @@ export type WorkflowBlueprintRunParams = {
   repoPath?: string | null
   title?: string
   idempotencyKey: string
+  continueFromRunId?: string
+  replyToRunId?: string
 }
 export type WorkflowGateDecideParams = {
   runId: string

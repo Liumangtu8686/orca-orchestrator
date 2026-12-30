@@ -410,19 +410,19 @@ it('opens a circuit breaker after repeated shell failures, and preserves history
   const broken = await waitFor(control, runId, (snap) =>
     Boolean(snap.blueprintState?.circuitBreaker)
   )
-  expect(broken.nodes.find((node) => node.nodeId === 'shell_check')?.status).toBe('WaitingApproval')
+  expect(broken.run.state).toBe('Blocked')
+  expect(broken.nodes.find((node) => node.nodeId === 'shell_check')?.status).toBe('Error')
   expect(broken.nodes.find((node) => node.nodeId === 'implement')?.attemptSeq).toBe(2)
   data(control.blueprints.deleteBlueprint(blueprint.blueprintId))
   expect(control.readSnapshot(runId)?.blueprintState?.blueprint.name).toBe(blueprint.name)
-  data(
+  expect(
     await control.blueprints.decideGate({
       runId,
       nodeId: 'shell_check',
       decision: 'approve',
       idempotencyKey: 'force-check-pass'
     })
-  )
-  await waitFor(control, runId, (snap) => snap.run.state === 'Completed')
+  ).toMatchObject({ ok: false })
 })
 
 it('pins solo chats, filters blueprint ownership and retains legacy list calls', async () => {
