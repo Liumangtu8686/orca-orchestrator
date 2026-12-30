@@ -74,6 +74,37 @@ describe('typed artifacts', () => {
     expect(summarizeArtifactCapsules(withFile).map((item) => item.label)).toEqual(['1 份文档'])
   })
 
+  it('projects binary png, wav, and mp4 changes as media instead of one diff', () => {
+    const projected = projectNodeArtifacts({
+      nodeId: 'create_script',
+      nodeTitle: '大纲与脚本生成',
+      summary: '生成封面和音频',
+      diffContent: [
+        'Binary files /dev/null and b/demo_cover.png differ',
+        'Binary files /dev/null and b/demo_audio.wav differ',
+        'Binary files /dev/null and b/clip.mp4 differ',
+        'Binary files /dev/null and b/payload.bin differ'
+      ].join('\n'),
+      changedFiles: [
+        { path: 'demo_cover.png', status: 'A', isBinary: true, sizeBytes: 50715 },
+        { path: 'demo_audio.wav', status: 'A', isBinary: true, sizeBytes: 88244 },
+        { path: 'clip.mp4', status: 'A', isBinary: true, sizeBytes: 12 },
+        { path: 'payload.bin', status: 'A', isBinary: true, sizeBytes: 4 }
+      ]
+    })
+    expect(summarizeArtifactCapsules(projected).map((item) => item.label)).toEqual([
+      '1 份文档',
+      '1 份改动',
+      '1 张图',
+      '1 段音频',
+      '1 段视频'
+    ])
+    expect(projected.find((item) => item.kind === 'image')?.relativePath).toBe('demo_cover.png')
+    expect(projected.find((item) => item.kind === 'audio')?.relativePath).toBe('demo_audio.wav')
+    expect(projected.find((item) => item.kind === 'video')?.relativePath).toBe('clip.mp4')
+    expect(projected.find((item) => item.kind === 'code_diff')?.files).toEqual(['payload.bin'])
+  })
+
   it('forwards upstream artifacts unless the next node names an input or @节点', () => {
     const open = resolveArtifactHandoff({
       fromArtifacts: projected,

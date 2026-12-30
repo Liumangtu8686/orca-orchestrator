@@ -1,5 +1,7 @@
 /** Lightweight typed artifacts shared by canvas cards, edge handoff, and the live drawer. */
 
+import { absorbBinaryMediaChanges } from './project-binary-media'
+
 export const TYPED_ARTIFACT_KINDS = [
   'text',
   'structured',
@@ -17,6 +19,11 @@ export type TypedArtifact = {
   kind: TypedArtifactKind
   name: string
   path: string | null
+  /** Original workspace-relative name when `path` is an absolute snapshot. */
+  relativePath?: string | null
+  sizeBytes?: number | null
+  /** Changed paths for a `code_diff` artifact. */
+  files?: readonly string[]
   mime: string | null
   summary: string
   metadata: Record<string, string | number | boolean | null>
@@ -30,12 +37,19 @@ export type ArtifactProjectionInput = {
   nodeKind?: string
   summary?: string | null
   diffContent?: string | null
-  changedFiles?: readonly { path: string }[]
+  changedFiles?: readonly {
+    path: string
+    status?: string
+    isBinary?: boolean
+    sizeBytes?: number
+  }[]
   artifacts?: readonly {
     name: string
     relativePath: string
+    snapshotPath?: string | null
     mime?: string | null
     isBinary?: boolean
+    sizeBytes?: number
   }[]
 }
 
@@ -149,32 +163,58 @@ export function projectNodeArtifacts(input: ArtifactProjectionInput): TypedArtif
     })
   }
   const diff = input.diffContent?.trim() ?? ''
-  const changed = input.changedFiles ?? []
-  if (diff || changed.length > 0) {
+  const absorbed = absorbBinaryMediaChanges({
+    diff,
+    changedFiles: input.changedFiles ?? [],
+    takenPaths: (input.artifacts ?? []).map((art) => art.relativePath || art.name)
+  })
+  const changedLines = countDiffLines(diff)
+  if (changedLines > 0 || absorbed.diffPaths.length > 0) {
     out.push({
       id: `${input.nodeId}:diff`,
       kind: 'code_diff',
       name: '代码改动',
-      path: changed[0]?.path ?? null,
+      path: absorbed.diffPaths.at(0) ?? null,
+      files: absorbed.diffPaths,
       mime: 'text/x-diff',
       summary: '',
-      metadata: { changedLines: countDiffLines(diff), fileCount: changed.length },
+      metadata: { changedLines, fileCount: absorbed.diffPaths.length },
+      sourceNodeId: input.nodeId,
+      sourceNodeTitle: input.nodeTitle
+    })
+  }
+  for (const item of absorbed.media) {
+    const name = item.path.split(/[/\\]/).pop() || item.path
+    out.push({
+      id: `${input.nodeId}:${item.path}`,
+      kind: item.kind,
+      name,
+      path: item.path,
+      relativePath: item.path,
+      sizeBytes: item.sizeBytes,
+      mime: item.mime,
+      summary: '',
+      metadata: {},
       sourceNodeId: input.nodeId,
       sourceNodeTitle: input.nodeTitle
     })
   }
   for (const art of input.artifacts ?? []) {
+    const relative = art.relativePath?.trim() || ''
+    const snapshot = art.snapshotPath?.trim() || ''
     const kind = classifyArtifactKind({
       name: art.name,
-      path: art.relativePath,
+      path: relative || art.name,
       mime: art.mime,
       isBinary: art.isBinary
     })
     out.push({
-      id: `${input.nodeId}:${art.relativePath || art.name}`,
+      id: `${input.nodeId}:${relative || art.name}`,
       kind,
       name: art.name,
-      path: art.relativePath || null,
+      path: snapshot || relative || null,
+      relativePath: relative || null,
+      sizeBytes: typeof art.sizeBytes === 'number' ? art.sizeBytes : null,
       mime: art.mime ?? null,
       summary: '',
       metadata: {},

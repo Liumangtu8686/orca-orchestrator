@@ -774,6 +774,7 @@ describe('Phase 6D UI Shell Integration (Model Sync, Error Badges, Pause/Retry)'
       />
     )
     const output = screen.getByTestId('blueprint-node-settled-output')
+    fireEvent.click(screen.getByTestId('artifact-diff-file'))
     expect(output.querySelector('[data-diff-kind="add"]')?.textContent).toContain('+new line')
     expect(output.querySelector('[data-diff-kind="del"]')?.textContent).toContain('-old line')
     expect(screen.getByTestId('blueprint-output-dir').textContent).toBe('D:\\empty-project')

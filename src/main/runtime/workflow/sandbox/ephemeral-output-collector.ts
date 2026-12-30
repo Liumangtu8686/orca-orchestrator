@@ -22,6 +22,7 @@ import {
   snapshotFileSafely,
   writeJsonAtomically
 } from './sandbox-context-collector'
+import { snapshotDiscoveredMediaArtifacts } from './discovered-media-artifacts'
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.DS_Store'])
 const MAX_EPHEMERAL_FILES = 500
@@ -287,6 +288,16 @@ export async function collectEphemeralDirOutputs(args: {
       }
     }
   }
+  artifacts.push(
+    ...(await snapshotDiscoveredMediaArtifacts({
+      rootDir: args.ephemeralDir,
+      snapshotDir: snapshotsDir,
+      maxBytes: MAX_SINGLE_ATTACHMENT_BYTES,
+      snapshot: snapshotFileSafely,
+      changedFiles,
+      already: artifacts
+    }))
+  )
 
   const summarySource = args.fullSummaryText?.trim() ? args.fullSummaryText : args.summaryText
   const rawSummary = cleanStructuredStreamText(summarySource)

@@ -60,7 +60,7 @@ export function BlueprintNodeDrawer({
   return (
     <aside
       data-testid="blueprint-node-drawer"
-      className="flex h-full w-[320px] xl:w-[340px] shrink-0 flex-col border-l border-white/[0.1] bg-[#111114]"
+      className="flex h-full w-[360px] shrink-0 flex-col border-l border-white/[0.1] bg-[#111114]"
     >
       <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
@@ -125,7 +125,13 @@ export function BlueprintNodeDrawer({
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 scrollbar-sleek">
+      <div
+        className={
+          effectiveTab === 'live'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-4'
+            : 'flex min-h-0 flex-1 flex-col overflow-y-auto p-4 scrollbar-sleek'
+        }
+      >
         {effectiveTab === 'live' ? (
           <BlueprintExecutionLive
             node={node}
@@ -133,6 +139,7 @@ export function BlueprintNodeDrawer({
             runtime={runtime}
             detail={detail}
             liveChunks={liveChunks}
+            historyReplay={viewMode === 'run_history'}
           />
         ) : (
           <>

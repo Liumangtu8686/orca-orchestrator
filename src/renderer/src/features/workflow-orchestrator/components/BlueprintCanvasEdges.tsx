@@ -2,6 +2,7 @@ import React from 'react'
 import { RotateCcw } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import type { TypedArtifact } from '../../../../../shared/workflow/typed-artifacts'
+import { handoffFileLines } from '../utils/artifact-preview-policy'
 import type {
   BlueprintCanvasLayout,
   BlueprintCanvasViewMode
@@ -52,6 +53,7 @@ export function BlueprintCanvasEdges({
 }: BlueprintCanvasEdgesProps): React.JSX.Element {
   const activeEdge = layout.forwardEdges.find((edge) => edge.id === activeEdgeId) ?? null
   const activeHandoff = activeEdge ? handoffs[activeEdge.id] : null
+  const handoffLines = activeHandoff ? handoffFileLines(activeHandoff.artifacts) : []
   return (
     <>
       <svg
@@ -204,13 +206,13 @@ export function BlueprintCanvasEdges({
           onClick={(event) => event.stopPropagation()}
         >
           <div className="text-[#A1A1AA]">{activeHandoff.rule}</div>
-          {activeHandoff.artifacts.length === 0 ? (
-            <div className="mt-1 text-[#71717A]">这条边没有交接产物</div>
+          {handoffLines.length === 0 ? (
+            <div className="mt-1 text-[#71717A]">这条边没有媒体或代码文件</div>
           ) : (
             <ul className="mt-1 flex flex-col gap-0.5">
-              {activeHandoff.artifacts.slice(0, 6).map((artifact) => (
-                <li key={artifact.id} className="truncate text-[#E4E4E7]">
-                  {artifact.kind} · {artifact.name}
+              {handoffLines.slice(0, 8).map((line) => (
+                <li key={line.id} className="truncate text-[#E4E4E7]">
+                  {line.label}
                 </li>
               ))}
             </ul>

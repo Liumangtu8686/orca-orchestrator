@@ -1,3 +1,5 @@
+import { parseBinaryDifferLine } from '../../../../../shared/workflow/binary-diff-paths'
+
 export type DiffFileStatus = 'added' | 'modified' | 'deleted' | 'renamed'
 
 export type ParsedDiffLine = {
@@ -287,9 +289,30 @@ export function parseUnifiedDiff(rawDiff: string | null | undefined): ParsedDiff
     ) {
       continue
     }
-    if (line.startsWith('Binary files ') || line === 'GIT binary patch') {
-      const f = ensureFile()
-      f.isBinary = true
+    const binary = parseBinaryDifferLine(line)
+    if (binary || line === 'GIT binary patch' || line.startsWith('Binary files ')) {
+      if (binary) {
+        const display =
+          binary.newPath !== '/dev/null' && binary.newPath ? binary.newPath : binary.oldPath
+        const currentDisplay = currentFile
+          ? currentFile.newPath && currentFile.newPath !== '/dev/null'
+            ? currentFile.newPath
+            : currentFile.oldPath
+          : ''
+        if (!currentFile || (currentDisplay && display && currentDisplay !== display)) {
+          currentFile = createEmptyFile(binary.oldPath, binary.newPath)
+          files.push(currentFile)
+        } else {
+          if (!currentFile.oldPath) {
+            currentFile.oldPath = binary.oldPath
+          }
+          if (!currentFile.newPath) {
+            currentFile.newPath = binary.newPath
+          }
+        }
+      }
+      const marked = currentFile ?? ensureFile()
+      marked.isBinary = true
       currentHunk = null
       oldRemaining = 0
       newRemaining = 0

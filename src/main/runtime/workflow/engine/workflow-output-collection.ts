@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import type {
   ArtifactManifest,
   WorkflowRunRecord,
@@ -10,7 +11,13 @@ import {
   collectChatOnlyOutputs,
   collectEphemeralDirOutputs
 } from '../sandbox/ephemeral-output-collector'
-import { collectWorktreeOutputs } from '../sandbox/sandbox-context-collector'
+import { snapshotDiscoveredMediaArtifacts } from '../sandbox/discovered-media-artifacts'
+import {
+  collectWorktreeOutputs,
+  MAX_SINGLE_ATTACHMENT_BYTES,
+  snapshotFileSafely,
+  writeJsonAtomically
+} from '../sandbox/sandbox-context-collector'
 import { writeRunHandoffArtifact } from './workflow-run-board'
 
 export async function collectSuccessfulOutputs(
@@ -62,7 +69,7 @@ export async function collectSuccessfulOutputs(
     })
   }
 
-  return await collectWorktreeOutputs({
+  const collected = await collectWorktreeOutputs({
     runId: run.runId,
     nodeId,
     attemptSeq: preNode.attemptSeq,
@@ -74,4 +81,22 @@ export async function collectSuccessfulOutputs(
     saveFullSummaryFile,
     expectedArtifacts: spec.expectedArtifacts
   })
+  const rootDir = preNode.worktreePath
+  if (!rootDir) {
+    return collected
+  }
+  const discovered = await snapshotDiscoveredMediaArtifacts({
+    rootDir,
+    snapshotDir: join(metaDir, 'snapshots'),
+    maxBytes: MAX_SINGLE_ATTACHMENT_BYTES,
+    snapshot: snapshotFileSafely,
+    changedFiles: collected.manifest.changedFiles,
+    already: collected.manifest.artifacts
+  })
+  if (discovered.length === 0) {
+    return collected
+  }
+  collected.manifest.artifacts.push(...discovered)
+  await writeJsonAtomically(collected.manifestPath, collected.manifest)
+  return collected
 }
