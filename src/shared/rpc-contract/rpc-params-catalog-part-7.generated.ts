@@ -2,6 +2,7 @@
 // run `pnpm run generate:rpc-params-catalog`.
 import type { z } from 'zod'
 import { WorktreeReleaseBotHome } from './bots-lifecycle-params'
+import { WorkflowTemplateSaveParams } from './workflow/workflow-params'
 import {
   WorkspaceCleanupApplyRulesParams,
   WorkspaceCleanupCodexHistoryDiskUsageParams,
@@ -52,6 +53,7 @@ import { WorktreeAdoptProvisionedRoot } from './workspaces/worktree-provisioned-
 // matches the dispatcher. Clients must import it for types only — parsing a params
 // schema client-side runs the coercing transforms and rewrites the wire bytes.
 export const RPC_PARAMS_BY_METHOD = {
+  'workflow.template.save': WorkflowTemplateSaveParams,
   'workspaceCleanup.applyRules': WorkspaceCleanupApplyRulesParams,
   'workspaceCleanup.codexHistoryDiskUsage': WorkspaceCleanupCodexHistoryDiskUsageParams,
   'workspaceCleanup.deleteOldOrcaChats': WorkspaceCleanupDeleteOldOrcaChatsParams,

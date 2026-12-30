@@ -125,7 +125,20 @@ export async function decideBlueprintGate(
     )
     await finishBlueprintRejection(engine, params.runId)
     await engine.pumpScheduler(params.runId)
-    result.data.blueprintState = engine.db.getRun(params.runId)!.blueprintState!
+    if (params.decision === 'approve') {
+      const persisted = engine.db.getNode(params.runId, params.nodeId)
+      if (!persisted || persisted.status !== 'Done') {
+        return failMutation(
+          'INVALID_STATE_TRANSITION',
+          '放行没有写入，这条历史已失效，请直接删除该记录。',
+          true
+        )
+      }
+    }
+    const fresh = engine.db.getRun(params.runId)?.blueprintState
+    if (fresh) {
+      result.data.blueprintState = fresh
+    }
   }
   return result
 }

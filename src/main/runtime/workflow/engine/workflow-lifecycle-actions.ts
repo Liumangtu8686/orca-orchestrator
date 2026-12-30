@@ -310,7 +310,9 @@ function scheduleRunDiskCleanup(engine: WorkflowEngine, jobs: readonly RunDiskCl
   ).catch(() => {})
 }
 
-function hasActiveRunNode(engine: WorkflowEngine, run: WorkflowRunRecord): boolean {
+export const RUN_DELETE_BUSY_MESSAGE = '该会话正在运行中，请先暂停或停止后再删除。'
+
+export function runHasLiveExecution(engine: WorkflowEngine, run: WorkflowRunRecord): boolean {
   if (engine.isAutonomousBusy(run.runId)) {
     return true
   }
@@ -318,7 +320,6 @@ function hasActiveRunNode(engine: WorkflowEngine, run: WorkflowRunRecord): boole
   return nodes.some(
     (n) =>
       n.status === 'Running' ||
-      n.pendingRunIntent !== 'none' ||
       Boolean(engine.getActiveExecution(run.runId, n.nodeId)) ||
       engine.hasActiveNodeOp(run.runId, n.nodeId)
   )
@@ -340,13 +341,9 @@ export async function executeDeleteRun(
 
   // Pass 1: validate none of the targeted runs are actively executing.
   for (const run of orderedTargets) {
-    const busy = await engine.withRunLock(run.runId, () => hasActiveRunNode(engine, run))
+    const busy = await engine.withRunLock(run.runId, () => runHasLiveExecution(engine, run))
     if (busy) {
-      return failMutation(
-        'INVALID_STATE_TRANSITION',
-        '该会话正在运行中，请先暂停或停止后再删除。',
-        true
-      )
+      return failMutation('INVALID_STATE_TRANSITION', RUN_DELETE_BUSY_MESSAGE, true)
     }
   }
 
@@ -372,12 +369,8 @@ export async function executeDeleteRun(
       })
     const { runDir } = getRunBoardPaths(engine.sandbox.getRunDataRoot(), run.runId)
     const deleteErr = await engine.withRunLock(run.runId, () => {
-      if (hasActiveRunNode(engine, run)) {
-        return failMutation(
-          'INVALID_STATE_TRANSITION',
-          '该会话正在运行中，请先暂停或停止后再删除。',
-          true
-        )
+      if (runHasLiveExecution(engine, run)) {
+        return failMutation('INVALID_STATE_TRANSITION', RUN_DELETE_BUSY_MESSAGE, true)
       }
       if (engine.db.deleteRunCascade(run.runId)) {
         deletedRunIds.push(run.runId)

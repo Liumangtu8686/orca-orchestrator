@@ -82,6 +82,8 @@ export function BlueprintSidebar(): React.JSX.Element {
   const renameBlueprint = useWorkflowOrchestratorStore((s) => s.renameBlueprint)
   const moveBlueprintGroup = useWorkflowOrchestratorStore((s) => s.moveBlueprintGroup)
   const deleteBlueprint = useWorkflowOrchestratorStore((s) => s.deleteBlueprint)
+  const restoreBuiltinBlueprints = useWorkflowOrchestratorStore((s) => s.restoreBuiltinBlueprints)
+  const builtinExamplesRemoved = useWorkflowOrchestratorStore((s) => s.builtinExamplesRemoved)
 
   const [collapsedByGroup, setCollapsedByGroup] = useState<Record<string, boolean>>({})
   const [showGroupModal, setShowGroupModal] = useState(false)
@@ -211,7 +213,7 @@ export function BlueprintSidebar(): React.JSX.Element {
                     void moveBlueprintGroup(blueprintId, group.groupId)
                   }
                   trailing={
-                    items.length === 0 && !group.isBuiltin ? (
+                    items.length === 0 ? (
                       <button
                         type="button"
                         aria-label="删除空分组"
@@ -254,6 +256,13 @@ export function BlueprintSidebar(): React.JSX.Element {
         <BlueprintCreateGroupModal
           onClose={() => setShowGroupModal(false)}
           onSubmit={(name, desc) => createBlueprintGroup(name, desc)}
+          onRestoreExamples={
+            builtinExamplesRemoved
+              ? () => {
+                  void restoreBuiltinBlueprints()
+                }
+              : undefined
+          }
         />
       ) : null}
     </aside>

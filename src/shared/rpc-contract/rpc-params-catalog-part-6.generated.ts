@@ -140,8 +140,7 @@ import {
   WorkflowRunUpdateBoardEntryParams,
   WorkflowSkillsListParams,
   WorkflowTemplateDeleteParams,
-  WorkflowTemplateListParams,
-  WorkflowTemplateSaveParams
+  WorkflowTemplateListParams
 } from './workflow/workflow-params'
 import {
   WorkflowBlueprintCreateParams,
@@ -153,6 +152,7 @@ import {
   WorkflowBlueprintGroupUpdateParams,
   WorkflowBlueprintListParams,
   WorkflowBlueprintListRunsParams,
+  WorkflowBlueprintRestoreBuiltinsParams,
   WorkflowBlueprintRunParams,
   WorkflowBlueprintUpdateParams,
   WorkflowGateDecideParams,
@@ -349,6 +349,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'workflow.blueprint.get': WorkflowBlueprintGetParams,
   'workflow.blueprint.list': WorkflowBlueprintListParams,
   'workflow.blueprint.listRuns': WorkflowBlueprintListRunsParams,
+  'workflow.blueprint.restoreBuiltins': WorkflowBlueprintRestoreBuiltinsParams,
   'workflow.blueprint.run': WorkflowBlueprintRunParams,
   'workflow.blueprint.update': WorkflowBlueprintUpdateParams,
   'workflow.blueprintGroup.create': WorkflowBlueprintGroupCreateParams,
@@ -394,8 +395,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'workflow.solo.thread.updateModel': WorkflowSoloThreadUpdateModelParams,
   'workflow.solo.threads.list': WorkflowSoloThreadsListParams,
   'workflow.template.delete': WorkflowTemplateDeleteParams,
-  'workflow.template.list': WorkflowTemplateListParams,
-  'workflow.template.save': WorkflowTemplateSaveParams
+  'workflow.template.list': WorkflowTemplateListParams
 } as const
 
 // Why: these methods bind a schema the shared contract cannot hold because its value

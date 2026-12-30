@@ -298,7 +298,7 @@ describe('Phase 6B closure fixes', () => {
     )
   })
 
-  it('deduplicates default draft names and hides delete menu on builtin blueprints', async () => {
+  it('deduplicates default draft names and offers delete on builtin blueprints', async () => {
     const builtinBp = makeBp({
       blueprintId: 'blueprint_builtin_dev',
       name: '研发迭代流',
@@ -325,9 +325,8 @@ describe('Phase 6B closure fixes', () => {
       </TooltipProvider>
     )
 
-    // Builtin blueprint menu hides delete
     fireEvent.click(screen.getByTestId('blueprint-item-menu-btn-blueprint_builtin_dev'))
-    expect(screen.queryByTestId('blueprint-menu-delete-blueprint_builtin_dev')).toBeNull()
+    expect(screen.getByTestId('blueprint-menu-delete-blueprint_builtin_dev')).toBeTruthy()
 
     // Non-builtin blueprint menu still shows delete
     fireEvent.click(screen.getByTestId('blueprint-item-menu-btn-blueprint_unnamed_1'))

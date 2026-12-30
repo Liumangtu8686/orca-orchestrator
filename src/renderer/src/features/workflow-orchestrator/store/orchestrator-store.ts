@@ -112,6 +112,7 @@ function buildInitialState(): OrchestratorStoreData {
     runsLoading: false,
     blueprintGroups: [],
     blueprints: [],
+    builtinExamplesRemoved: false,
     blueprintsLoading: false,
     draftBlueprint: null,
     selectedBlueprintId: null,

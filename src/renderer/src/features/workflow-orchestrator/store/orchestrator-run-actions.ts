@@ -8,6 +8,11 @@ import {
   buildSingleChatCreateParams,
   resolveEmptyDispatchFallback
 } from './orchestrator-draft-helpers'
+import {
+  omitBlueprintRunIds,
+  restoreBlueprintRunIds,
+  sessionRunIds
+} from './orchestrator-blueprint-run-lists'
 import { holdRunDelete, releaseRunDelete } from './orchestrator-optimistic-deletes'
 import type {
   DraftAttachment,
@@ -86,7 +91,8 @@ function stripRunIds(
     applyModalTarget:
       state.applyModalTarget && ids.has(state.applyModalTarget.runId)
         ? null
-        : state.applyModalTarget
+        : state.applyModalTarget,
+    ...omitBlueprintRunIds(state, ids)
   }
 }
 
@@ -368,19 +374,8 @@ export function createRunActions({
     deleteRunThread: async (runId, includeThread = true) =>
       await withActionGuard(`delete_run:${runId}`, async () => {
         const before = get()
-        const root = before.runs.find((run) => run.runId === runId)
-        const threadKey = root ? root.threadId || root.runId : runId
-        const removedRuns = (
-          includeThread
-            ? before.runs.filter(
-                (run) => (run.threadId || run.runId) === threadKey || run.runId === runId
-              )
-            : before.runs.filter((run) => run.runId === runId)
-        ).slice()
-        const removedIds = new Set(removedRuns.map((run) => run.runId))
-        if (removedIds.size === 0) {
-          removedIds.add(runId)
-        }
+        const removedIds = sessionRunIds(before, runId, includeThread)
+        const removedRuns = before.runs.filter((run) => removedIds.has(run.runId)).slice()
         for (const id of removedIds) {
           holdRunDelete(id)
         }
@@ -438,6 +433,7 @@ export function createRunActions({
                   removedIds
                 )
               },
+              ...restoreBlueprintRunIds(state, before, removedIds),
               notice: makeNotice('error', message, code)
             }
           })

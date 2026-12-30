@@ -8,6 +8,7 @@ type BlueprintRunHistoryDrawerProps = {
   runs: WorkflowRunListItem[]
   activeRunId: string | null
   onSelectRun: (runId: string | null) => void
+  onDeleteRun: (runId: string) => void
   onClose: () => void
 }
 
@@ -16,6 +17,7 @@ export function BlueprintRunHistoryDrawer({
   runs,
   activeRunId,
   onSelectRun,
+  onDeleteRun,
   onClose
 }: BlueprintRunHistoryDrawerProps): React.JSX.Element {
   return (
@@ -60,7 +62,12 @@ export function BlueprintRunHistoryDrawer({
             </button>
           ) : null}
 
-          <SessionHistoryList runs={runs} activeRunId={activeRunId} onSelectRun={onSelectRun} />
+          <SessionHistoryList
+            runs={runs}
+            activeRunId={activeRunId}
+            onSelectRun={onSelectRun}
+            onDeleteRun={onDeleteRun}
+          />
         </div>
       </div>
     </div>

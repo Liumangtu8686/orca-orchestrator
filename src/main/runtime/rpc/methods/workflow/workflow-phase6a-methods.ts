@@ -8,6 +8,7 @@ import {
   WorkflowBlueprintCreateParams,
   WorkflowBlueprintUpdateParams,
   WorkflowBlueprintDeleteParams,
+  WorkflowBlueprintRestoreBuiltinsParams,
   WorkflowBlueprintRunParams,
   WorkflowBlueprintListRunsParams,
   WorkflowGateDecideParams,
@@ -84,6 +85,13 @@ export const WORKFLOW_PHASE6A_METHODS = [
     params: WorkflowBlueprintDeleteParams,
     handler: async ({ blueprintId }, { runtime }) =>
       (await runtime.getWorkflowControl()).blueprints.deleteBlueprint(blueprintId)
+  }),
+  defineMethod({
+    ...access,
+    name: 'workflow.blueprint.restoreBuiltins',
+    params: WorkflowBlueprintRestoreBuiltinsParams,
+    handler: async (_params, { runtime }) =>
+      (await runtime.getWorkflowControl()).blueprints.restoreBuiltinBlueprints()
   }),
   defineMethod({
     ...access,

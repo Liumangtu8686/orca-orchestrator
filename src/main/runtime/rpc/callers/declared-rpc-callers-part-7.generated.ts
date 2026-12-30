@@ -4,6 +4,7 @@ import type { RpcMethodCallers } from './rpc-method-callers'
 
 // Why: a call is admitted by name before its lazy method loads, so the declarations are read from here.
 export const DECLARED_RPC_CALLERS: Readonly<Record<string, RpcMethodCallers>> = {
+  'workflow.template.save': { phone: 'refused', teammate: 'refused' },
   'workspaceCleanup.applyRules': { phone: 'refused', teammate: 'refused' },
   'workspaceCleanup.codexHistoryDiskUsage': { phone: 'refused', teammate: 'refused' },
   'workspaceCleanup.deleteOldOrcaChats': { phone: 'refused', teammate: 'refused' },

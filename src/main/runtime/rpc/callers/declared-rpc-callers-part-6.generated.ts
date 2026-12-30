@@ -75,6 +75,7 @@ export const DECLARED_RPC_CALLERS: Readonly<Record<string, RpcMethodCallers>> = 
   'workflow.blueprint.get': { phone: 'refused', teammate: 'refused' },
   'workflow.blueprint.list': { phone: 'refused', teammate: 'refused' },
   'workflow.blueprint.listRuns': { phone: 'refused', teammate: 'refused' },
+  'workflow.blueprint.restoreBuiltins': { phone: 'refused', teammate: 'refused' },
   'workflow.blueprint.run': { phone: 'refused', teammate: 'refused' },
   'workflow.blueprint.update': { phone: 'refused', teammate: 'refused' },
   'workflow.blueprintGroup.create': { phone: 'refused', teammate: 'refused' },
@@ -120,6 +121,5 @@ export const DECLARED_RPC_CALLERS: Readonly<Record<string, RpcMethodCallers>> = 
   'workflow.solo.thread.updateModel': { phone: 'refused', teammate: 'refused' },
   'workflow.solo.threads.list': { phone: 'refused', teammate: 'refused' },
   'workflow.template.delete': { phone: 'refused', teammate: 'refused' },
-  'workflow.template.list': { phone: 'refused', teammate: 'refused' },
-  'workflow.template.save': { phone: 'refused', teammate: 'refused' }
+  'workflow.template.list': { phone: 'refused', teammate: 'refused' }
 }

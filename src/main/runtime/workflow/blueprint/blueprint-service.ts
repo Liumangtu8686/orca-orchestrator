@@ -25,8 +25,9 @@ import { executeIdempotentMutation } from '../engine/workflow-mutation-receipt'
 import { adaptBuiltinBlueprintClis } from './blueprint-builtins'
 import { decideBlueprintGate } from './blueprint-gate'
 import { instantiateBlueprintRun } from './blueprint-instantiation'
+import { BLUEPRINT_DELETE_BUSY_MESSAGE, removeBlueprint } from './blueprint-removal'
 import { openNextSessionTurn, resumeSessionInput } from '../session/session-lifecycle'
-import { primaryInstruction } from '#shared/workflow/session-model'
+import { deriveSessionPhase, primaryInstruction } from '#shared/workflow/session-model'
 
 export class WorkflowBlueprintService {
   constructor(
@@ -74,14 +75,16 @@ export class WorkflowBlueprintService {
     const raw = this.engine.db.blueprints.listBlueprints(params.groupId)
     return {
       blueprints:
-        cachedClis.length > 0 ? raw.map((bp) => adaptBuiltinBlueprintClis(bp, cachedClis)) : raw
+        cachedClis.length > 0 ? raw.map((bp) => adaptBuiltinBlueprintClis(bp, cachedClis)) : raw,
+      dismissedBuiltinCount: this.engine.db.blueprints.dismissedBuiltinCount()
     }
   }
   async listBlueprintsResolved(params: { groupId?: string } = {}) {
     const clis = this.radar ? (await this.radar.listClis(false)).clis : []
     const raw = this.engine.db.blueprints.listBlueprints(params.groupId)
     return {
-      blueprints: clis.length > 0 ? raw.map((bp) => adaptBuiltinBlueprintClis(bp, clis)) : raw
+      blueprints: clis.length > 0 ? raw.map((bp) => adaptBuiltinBlueprintClis(bp, clis)) : raw,
+      dismissedBuiltinCount: this.engine.db.blueprints.dismissedBuiltinCount()
     }
   }
   getBlueprint(blueprintId: string) {
@@ -142,13 +145,46 @@ export class WorkflowBlueprintService {
   }
 
   deleteGroup(groupId: string): WorkflowMutationResult<{ deleted: boolean }> {
-    if (this.engine.db.blueprints.groupHasBlueprints(groupId)) {
+    const rows = this.engine.db.blueprints.listBlueprintRows(groupId)
+    const dismissed = this.engine.db.blueprints.dismissedBuiltinIds()
+    const hidden = rows.filter((row) => row.isBuiltin && dismissed.has(row.blueprintId))
+    const visibleIds = rows
+      .filter((row) => !hidden.some((item) => item.blueprintId === row.blueprintId))
+      .map((row) => row.blueprintId)
+    if (this.groupHasRunningSession(visibleIds)) {
+      return failMutation('INVALID_STATE_TRANSITION', BLUEPRINT_DELETE_BUSY_MESSAGE, true)
+    }
+    if (visibleIds.length > 0) {
       return failMutation(
         'INVALID_STATE_TRANSITION',
         'Move or delete blueprints before deleting their group'
       )
     }
-    return { ok: true, data: { deleted: this.engine.db.blueprints.deleteGroup(groupId) } }
+    const deleted = this.engine.db.transaction(() => {
+      for (const row of hidden) {
+        this.engine.db.blueprints.deleteBlueprint(row.blueprintId)
+      }
+      return this.engine.db.blueprints.deleteGroup(groupId)
+    })
+    return { ok: true, data: { deleted } }
+  }
+
+  private groupHasRunningSession(blueprintIds: readonly string[]): boolean {
+    for (const blueprintId of blueprintIds) {
+      for (const runId of this.engine.db.blueprints.listRunIdsByBlueprint(blueprintId)) {
+        const run = this.engine.db.getRun(runId)
+        if (!run) {
+          continue
+        }
+        const waitingGateCount = this.engine.db
+          .listNodes(runId)
+          .filter((node) => node.status === 'WaitingApproval').length
+        if (deriveSessionPhase({ state: run.state, waitingGateCount }) === 'RUNNING') {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   private ensureGroupExists(groupId: string): boolean {
@@ -252,15 +288,14 @@ export class WorkflowBlueprintService {
     return { ok: true, data: { blueprint } }
   }
 
-  deleteBlueprint(blueprintId: string): WorkflowMutationResult<{ deleted: boolean }> {
-    const existing = this.engine.db.blueprints.getBlueprint(blueprintId)
-    if (existing?.isBuiltin) {
-      return failMutation(
-        'INVALID_STATE_TRANSITION',
-        '内置工作模式不支持删除，如需调整可直接修改节点或新建自定义工作模式。'
-      )
-    }
-    return { ok: true, data: { deleted: this.engine.db.blueprints.deleteBlueprint(blueprintId) } }
+  deleteBlueprint(blueprintId: string): Promise<WorkflowMutationResult<{ deleted: boolean }>> {
+    return removeBlueprint(this.engine, blueprintId)
+  }
+
+  restoreBuiltinBlueprints(): { blueprints: WorkflowBlueprint[] } {
+    this.engine.db.blueprints.clearDismissedBuiltins()
+    this.engine.db.blueprints.seed()
+    return this.listBlueprints()
   }
 
   runBlueprint(

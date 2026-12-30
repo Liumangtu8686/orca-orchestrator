@@ -201,6 +201,7 @@ export type OrchestratorStoreData = {
   runsLoading: boolean
   blueprintGroups: WorkflowBlueprintGroup[]
   blueprints: WorkflowBlueprint[]
+  builtinExamplesRemoved: boolean
   blueprintsLoading: boolean
   draftBlueprint: WorkflowBlueprint | null
   selectedBlueprintId: string | null
@@ -487,6 +488,7 @@ export type OrchestratorStore = OrchestratorStoreData & {
     definition: WorkflowBlueprintDefinition
   ) => Promise<boolean>
   deleteBlueprint: (blueprintId: string) => Promise<boolean>
+  restoreBuiltinBlueprints: () => Promise<boolean>
   runBlueprint: (
     blueprintId: string,
     inputs: Record<string, string>,

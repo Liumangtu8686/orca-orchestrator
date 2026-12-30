@@ -33,26 +33,47 @@ export function migrateBlueprintSchema(db: DatabaseSync): void {
   `)
 }
 
+const DISMISSED_BUILTINS_KEY = 'builtin_blueprints_dismissed'
+
 export class WorkflowBlueprintStore {
   constructor(private readonly db: DatabaseSync) {}
 
   seed(): void {
     const now = new Date().toISOString()
-    for (const group of BUILTIN_BLUEPRINT_GROUPS) {
-      if (!this.getGroup(group.groupId)) {
-        this.putGroup({ ...group, isBuiltin: true, createdAt: now, updatedAt: now })
+    const dismissed = this.dismissedBuiltinIds()
+    // Dismissed builtin templates must not recreate their groups until an explicit restore.
+    const neededGroupIds = new Set<string>()
+    for (const blueprint of BUILTIN_BLUEPRINTS) {
+      if (dismissed.has(blueprint.blueprintId) || this.getBlueprint(blueprint.blueprintId)) {
+        continue
+      }
+      neededGroupIds.add(blueprint.groupId)
+    }
+    for (const blueprint of this.readBlueprints()) {
+      if (blueprint.isBuiltin && dismissed.has(blueprint.blueprintId)) {
+        continue
+      }
+      if (BUILTIN_BLUEPRINT_GROUPS.some((group) => group.groupId === blueprint.groupId)) {
+        neededGroupIds.add(blueprint.groupId)
       }
     }
-    for (const blueprint of BUILTIN_BLUEPRINTS) {
-      if (!this.getBlueprint(blueprint.blueprintId)) {
-        this.putBlueprint({
-          ...blueprint,
-          isBuiltin: true,
-          revision: 1,
-          createdAt: now,
-          updatedAt: now
-        })
+    for (const group of BUILTIN_BLUEPRINT_GROUPS) {
+      if (!neededGroupIds.has(group.groupId) || this.getGroup(group.groupId)) {
+        continue
       }
+      this.putGroup({ ...group, isBuiltin: true, createdAt: now, updatedAt: now })
+    }
+    for (const blueprint of BUILTIN_BLUEPRINTS) {
+      if (dismissed.has(blueprint.blueprintId) || this.getBlueprint(blueprint.blueprintId)) {
+        continue
+      }
+      this.putBlueprint({
+        ...blueprint,
+        isBuiltin: true,
+        revision: 1,
+        createdAt: now,
+        updatedAt: now
+      })
     }
     const key = 'phase6a_blueprints_seeded_v1'
     this.db
@@ -88,13 +109,6 @@ export class WorkflowBlueprintStore {
       .run(group.groupId, JSON.stringify(group))
   }
 
-  groupHasBlueprints(groupId: string): boolean {
-    const row = this.db
-      .prepare('SELECT 1 AS present FROM workflow_blueprints WHERE group_id = ? LIMIT 1')
-      .get(groupId) as { present: number } | undefined
-    return Boolean(row)
-  }
-
   deleteGroup(id: string): boolean {
     return (
       Number(
@@ -104,6 +118,18 @@ export class WorkflowBlueprintStore {
   }
 
   listBlueprints(groupId?: string): WorkflowBlueprint[] {
+    const dismissed = this.dismissedBuiltinIds()
+    return this.readBlueprints(groupId).filter(
+      (row) => !(row.isBuiltin && dismissed.has(row.blueprintId))
+    )
+  }
+
+  /** Stored rows, including dismissed builtins hidden from the catalog. */
+  listBlueprintRows(groupId?: string): WorkflowBlueprint[] {
+    return this.readBlueprints(groupId)
+  }
+
+  private readBlueprints(groupId?: string): WorkflowBlueprint[] {
     return (
       this.db.prepare('SELECT record_json FROM workflow_blueprints').all() as {
         record_json: string
@@ -134,6 +160,64 @@ export class WorkflowBlueprintStore {
         this.db.prepare('DELETE FROM workflow_blueprints WHERE blueprint_id = ?').run(id).changes
       ) > 0
     )
+  }
+
+  listRunIdsByBlueprint(blueprintId: string): string[] {
+    return (
+      this.db
+        .prepare('SELECT run_id FROM workflow_runs WHERE blueprint_id = ?')
+        .all(blueprintId) as {
+        run_id: string
+      }[]
+    ).map((row) => row.run_id)
+  }
+
+  dismissBuiltin(blueprintId: string): void {
+    const ids = this.dismissedBuiltinIds()
+    ids.add(blueprintId)
+    this.writeMeta(DISMISSED_BUILTINS_KEY, JSON.stringify([...ids]))
+  }
+
+  clearDismissedBuiltins(): void {
+    this.writeMeta(DISMISSED_BUILTINS_KEY, '[]')
+  }
+
+  dismissedBuiltinIds(): Set<string> {
+    return this.readDismissedBuiltinIds()
+  }
+
+  dismissedBuiltinCount(): number {
+    const dismissed = this.readDismissedBuiltinIds()
+    return BUILTIN_BLUEPRINTS.filter((blueprint) => dismissed.has(blueprint.blueprintId)).length
+  }
+
+  private readDismissedBuiltinIds(): Set<string> {
+    const raw = this.readMeta(DISMISSED_BUILTINS_KEY)
+    if (!raw) {
+      return new Set()
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [])
+    } catch {
+      return new Set()
+    }
+  }
+
+  private readMeta(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM workflow_meta WHERE key = ?').get(key) as
+      | { value: string }
+      | undefined
+    return row ? String(row.value) : null
+  }
+
+  private writeMeta(key: string, value: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO workflow_meta (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .run(key, value, new Date().toISOString())
   }
 
   saveState(runId: string, state: BlueprintRuntimeState, now = new Date().toISOString()): void {

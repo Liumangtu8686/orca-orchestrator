@@ -4,11 +4,13 @@ import { X } from 'lucide-react'
 type CreateGroupModalProps = {
   onClose: () => void
   onSubmit: (name: string, description: string) => Promise<boolean>
+  onRestoreExamples?: () => void
 }
 
 export function BlueprintCreateGroupModal({
   onClose,
-  onSubmit
+  onSubmit,
+  onRestoreExamples
 }: CreateGroupModalProps): React.JSX.Element {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -93,6 +95,21 @@ export function BlueprintCreateGroupModal({
             {saving ? '创建中…' : '创建分组'}
           </button>
         </div>
+        {onRestoreExamples ? (
+          <div className="mt-3 border-t border-white/[0.06] pt-3 text-center">
+            <button
+              type="button"
+              data-testid="blueprint-restore-examples-modal"
+              onClick={() => {
+                onRestoreExamples()
+                onClose()
+              }}
+              className="text-xs text-[#71717A] underline-offset-2 hover:text-[#D4D4D8] hover:underline"
+            >
+              恢复内置示例模板
+            </button>
+          </div>
+        ) : null}
       </form>
     </div>
   )

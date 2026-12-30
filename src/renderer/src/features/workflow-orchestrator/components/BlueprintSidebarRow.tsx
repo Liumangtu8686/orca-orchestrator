@@ -153,7 +153,7 @@ export function BlueprintSidebarRow({
             type="button"
             data-testid={`blueprint-item-menu-btn-${bp.blueprintId}`}
             aria-label="更多操作"
-            title={bp.isBuiltin ? '重命名 / 改分组' : '重命名 / 改分组 / 删除'}
+            title="重命名 / 改分组 / 删除"
             onClick={(event) => {
               event.stopPropagation()
               setMenuOpen((open) => !open)
@@ -241,34 +241,32 @@ export function BlueprintSidebarRow({
                   </div>
                 ) : null}
               </div>
-              {!bp.isBuiltin ? (
-                <button
-                  type="button"
-                  data-testid={
-                    confirmDelete
-                      ? `blueprint-delete-confirm-${bp.blueprintId}`
-                      : `blueprint-menu-delete-${bp.blueprintId}`
+              <button
+                type="button"
+                data-testid={
+                  confirmDelete
+                    ? `blueprint-delete-confirm-${bp.blueprintId}`
+                    : `blueprint-menu-delete-${bp.blueprintId}`
+                }
+                onClick={() => {
+                  if (!confirmDelete) {
+                    setConfirmDelete(true)
+                    return
                   }
-                  onClick={() => {
-                    if (!confirmDelete) {
-                      setConfirmDelete(true)
-                      return
-                    }
-                    setMenuOpen(false)
-                    setConfirmDelete(false)
-                    void onDelete()
-                  }}
-                  className={cn(
-                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs',
-                    confirmDelete
-                      ? 'bg-[#EF4444]/20 font-medium text-[#FCA5A5]'
-                      : 'text-[#FCA5A5] hover:bg-[#EF4444]/15'
-                  )}
-                >
-                  <Trash2 size={11} aria-hidden />
-                  <span>{confirmDelete ? '确认删除？' : '删除'}</span>
-                </button>
-              ) : null}
+                  setMenuOpen(false)
+                  setConfirmDelete(false)
+                  void onDelete()
+                }}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs',
+                  confirmDelete
+                    ? 'bg-[#EF4444]/20 font-medium text-[#FCA5A5]'
+                    : 'text-[#FCA5A5] hover:bg-[#EF4444]/15'
+                )}
+              >
+                <Trash2 size={11} aria-hidden />
+                <span>{confirmDelete ? '确认删除？' : '删除'}</span>
+              </button>
             </div>
           ) : null}
         </div>

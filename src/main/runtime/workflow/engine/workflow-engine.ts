@@ -425,7 +425,7 @@ export class WorkflowEngine {
         }
       })
     }
-    await promoteCompletedBlueprintOutputs(this, runId)
+    await promoteCompletedBlueprintOutputs(this, runId).catch(() => {})
   }
 
   private executeLaunchOutsideLock(

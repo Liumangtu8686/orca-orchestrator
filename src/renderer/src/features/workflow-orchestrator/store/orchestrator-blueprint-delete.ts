@@ -179,7 +179,10 @@ export async function deleteBlueprintNow(blueprintId: string, deps: DeleteDeps):
     restore(err instanceof Error ? err.message : '删除工作模式失败')
     return false
   }
-  set({ notice: makeNotice('success', '已删除工作模式') })
+  set((state) => ({
+    builtinExamplesRemoved: state.builtinExamplesRemoved || removed.isBuiltin,
+    notice: makeNotice('success', '已删除工作模式')
+  }))
   return true
 }
 

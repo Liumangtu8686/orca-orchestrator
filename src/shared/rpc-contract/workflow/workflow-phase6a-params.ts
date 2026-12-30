@@ -49,6 +49,7 @@ export const WorkflowBlueprintUpdateParams = lazyZodSchema(() =>
 export const WorkflowBlueprintDeleteParams = lazyZodSchema(() =>
   z.strictObject({ blueprintId: BlueprintIdSchema })
 )
+export const WorkflowBlueprintRestoreBuiltinsParams = lazyZodSchema(() => z.strictObject({}))
 export const WorkflowBlueprintRunParams = lazyZodSchema(() =>
   z
     .strictObject({

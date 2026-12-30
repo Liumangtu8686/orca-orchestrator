@@ -21,6 +21,11 @@ import {
   resetBlueprintActionQueues
 } from './orchestrator-blueprint-edit-actions'
 import { deleteBlueprintGroupNow, deleteBlueprintNow } from './orchestrator-blueprint-delete'
+import {
+  blueprintRunsGeneration,
+  nextBlueprintRunsGeneration
+} from './orchestrator-blueprint-run-generation'
+import { applyGateDecision } from './orchestrator-gate-sync'
 import { omitPendingBlueprintDeletes } from './orchestrator-optimistic-deletes'
 import type { OrchestratorNotice, OrchestratorStore } from './orchestrator-types'
 
@@ -61,6 +66,7 @@ export function createBlueprintActions({
     | 'deleteBlueprintGroup'
     | 'createBlueprint'
     | 'deleteBlueprint'
+    | 'restoreBuiltinBlueprints'
     | 'runBlueprint'
     | 'loadBlueprintRuns'
     | 'selectBlueprintRun'
@@ -138,6 +144,7 @@ export function createBlueprintActions({
         ])
         const groups = groupRes.groups ?? []
         const fetchedBlueprints = omitPendingBlueprintDeletes(bpRes.blueprints ?? [])
+        const builtinExamplesRemoved = (bpRes.dismissedBuiltinCount ?? 0) > 0
         const state = get()
         const existingById = new Map(state.blueprints.map((b) => [b.blueprintId, b]))
         const blueprints = fetchedBlueprints.map((fetched) => {
@@ -158,6 +165,7 @@ export function createBlueprintActions({
         set({
           blueprintGroups: groups,
           blueprints,
+          builtinExamplesRemoved,
           blueprintsLoading: false,
           selectedBlueprintId: nextSelectedId
         })
@@ -370,8 +378,12 @@ export function createBlueprintActions({
       if (blueprintId === DRAFT_BLUEPRINT_ID) {
         return
       }
+      const generation = nextBlueprintRunsGeneration(blueprintId)
       try {
         const res = await workflowRpcClient.listBlueprintRuns({ blueprintId, limit: 50, offset: 0 })
+        if (blueprintRunsGeneration(blueprintId) !== generation) {
+          return
+        }
         set((state) => ({
           blueprintRunsByBlueprintId: {
             ...state.blueprintRunsByBlueprintId,
@@ -427,36 +439,29 @@ export function createBlueprintActions({
     setBlueprintNodeDrawerTab: (tab) => set({ blueprintNodeDrawerTab: tab }),
 
     decideBlueprintGate: async (runId, nodeId, decision, comment) =>
-      await withActionGuard(`gate:${runId}:${nodeId}`, async () => {
-        const snap = get().snapshotsByRunId[runId]?.snapshot
-        const runtime = snap?.nodes.find((n) => n.nodeId === nodeId)
-        const res = await workflowRpcClient.decideGate({
-          runId,
-          nodeId,
-          decision,
-          comment: comment?.trim() || undefined,
-          idempotencyKey: createIdempotencyKey('gate'),
-          expectedRevision: runtime?.revision,
-          expectedAttemptSeq: runtime?.attemptSeq
-        })
-        if (!res.ok) {
-          set({ notice: makeNotice('error', res.message, res.code) })
-          return false
-        }
+      await withActionGuard(`gate:${runId}:${nodeId}`, () =>
+        applyGateDecision({ get, set, makeNotice }, runId, nodeId, decision, comment)
+      ),
+
+    restoreBuiltinBlueprints: async () => {
+      try {
+        await workflowRpcClient.restoreBuiltinBlueprints()
+      } catch (err) {
         set({
-          notice: makeNotice(
-            decision === 'approve' ? 'success' : 'warning',
-            decision === 'approve' ? '已放行推进下一阶段' : '已附意见驳回，流程已退回上游重做'
-          )
+          notice: makeNotice('error', err instanceof Error ? err.message : '恢复内置示例模板失败')
         })
-        await get().loadRunSnapshot(runId, { forceAuthoritative: true })
-        void get().loadNodeDetail(runId, nodeId)
-        const bpId = get().selectedBlueprintId
-        if (bpId && bpId !== DRAFT_BLUEPRINT_ID) {
-          void get().loadBlueprintRuns(bpId)
-        }
-        return true
-      }),
+        return false
+      }
+      await get().refreshBlueprintCatalog()
+      const restored = get().blueprints.some((blueprint) => blueprint.isBuiltin)
+      set({
+        notice: makeNotice(
+          restored ? 'success' : 'error',
+          restored ? '已恢复内置示例模板' : '内置示例模板没有恢复，请重试'
+        )
+      })
+      return restored
+    },
 
     distillSoloRunToBlueprint: async (runId) => {
       const snap = get().snapshotsByRunId[runId]?.snapshot

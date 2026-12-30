@@ -64,6 +64,9 @@ async function harness(
   const engine = new WorkflowEngine(db, sandbox, adapters)
   const control = new WorkflowControlService(engine)
   cleanups.push(async () => {
+    if (!db.isOpen()) {
+      return
+    }
     for (const run of db.listRuns()) {
       await control.cancelRun({ runId: run.runId, idempotencyKey: 'cleanup-phase6a' })
     }
@@ -393,7 +396,7 @@ it('supports human rejection and freezes at the loop limit until explicitly appr
   expect(done.blueprintState?.circuitBreaker).toBeNull()
 })
 
-it('opens a circuit breaker after repeated shell failures, and preserves history after blueprint deletion', async () => {
+it('opens a circuit breaker after repeated shell failures and deletes that blocked run with the blueprint', async () => {
   const { control } = await harness()
   const { runId, blueprint } = await start(
     control,
@@ -413,8 +416,8 @@ it('opens a circuit breaker after repeated shell failures, and preserves history
   expect(broken.run.state).toBe('Blocked')
   expect(broken.nodes.find((node) => node.nodeId === 'shell_check')?.status).toBe('Error')
   expect(broken.nodes.find((node) => node.nodeId === 'implement')?.attemptSeq).toBe(2)
-  data(control.blueprints.deleteBlueprint(blueprint.blueprintId))
-  expect(control.readSnapshot(runId)?.blueprintState?.blueprint.name).toBe(blueprint.name)
+  expect(data(await control.blueprints.deleteBlueprint(blueprint.blueprintId)).deleted).toBe(true)
+  expect(control.readSnapshot(runId)).toBeNull()
   expect(
     await control.blueprints.decideGate({
       runId,
@@ -422,7 +425,7 @@ it('opens a circuit breaker after repeated shell failures, and preserves history
       decision: 'approve',
       idempotencyKey: 'force-check-pass'
     })
-  ).toMatchObject({ ok: false })
+  ).toMatchObject({ ok: false, code: 'RUN_NOT_FOUND' })
 })
 
 it('pins solo chats, filters blueprint ownership and retains legacy list calls', async () => {
@@ -671,21 +674,16 @@ it('auto-adapts persisted builtin codex blueprints when codex is missing and int
   expect(adapters.resolve('agy', null)).not.toBeNull()
 })
 
-it('blocks deleting builtin blueprints and idempotently re-seeds missing builtins without clobbering user data', async () => {
+it('deletes builtin blueprints without resurrecting them and keeps edited builtins', async () => {
   const { db, control } = await harness()
   const builtinsBefore = control.blueprints.listBlueprints().blueprints.filter((b) => b.isBuiltin)
   expect(builtinsBefore.length).toBeGreaterThanOrEqual(2)
   const targetBuiltin = builtinsBefore[0]!
+  expect(data(await control.blueprints.deleteBlueprint(targetBuiltin.blueprintId)).deleted).toBe(
+    true
+  )
+  expect(db.blueprints.getBlueprint(targetBuiltin.blueprintId)).toBeNull()
 
-  // 1. Builtin blueprint cannot be deleted via service
-  const blocked = control.blueprints.deleteBlueprint(targetBuiltin.blueprintId)
-  expect(blocked.ok).toBe(false)
-  if (!blocked.ok) {
-    expect(blocked.code).toBe('INVALID_STATE_TRANSITION')
-    expect(blocked.message).toContain('内置工作模式不支持删除')
-  }
-
-  // 2. User edits another builtin + creates a custom blueprint, and simulates a previously deleted builtin row
   const editedBuiltin = builtinsBefore[1]!
   const edited = data(
     control.blueprints.updateBlueprint({
@@ -702,16 +700,115 @@ it('blocks deleting builtin blueprints and idempotently re-seeds missing builtin
     })
   )
   const custom = data(control.blueprints.createBlueprint(definition()))
-  db.blueprints.deleteBlueprint(targetBuiltin.blueprintId)
-  expect(db.blueprints.getBlueprint(targetBuiltin.blueprintId)).toBeNull()
-
-  // 3. Re-seeding restores only the missing builtin without overwriting edited builtin or custom blueprint
   db.blueprints.seed()
-  expect(db.blueprints.getBlueprint(targetBuiltin.blueprintId)).not.toBeNull()
+  expect(db.blueprints.getBlueprint(targetBuiltin.blueprintId)).toBeNull()
   expect(db.blueprints.getBlueprint(edited.blueprint.blueprintId)?.name).toBe(
     '用户自定义改名内置流'
   )
   expect(db.blueprints.getBlueprint(custom.blueprint.blueprintId)?.name).toBe('Phase6a example')
+
+  const restored = control.blueprints.restoreBuiltinBlueprints().blueprints
+  expect(restored.some((blueprint) => blueprint.blueprintId === targetBuiltin.blueprintId)).toBe(
+    true
+  )
+  expect(db.blueprints.getBlueprint(edited.blueprint.blueprintId)?.name).toBe(
+    '用户自定义改名内置流'
+  )
+  expect(db.blueprints.getBlueprint(custom.blueprint.blueprintId)?.name).toBe('Phase6a example')
+})
+
+function insertBlueprintRun(
+  db: WorkflowDb,
+  runId: string,
+  blueprintId: string,
+  state: 'Running' | 'Completed'
+): void {
+  db.rawDb()
+    .prepare(
+      `INSERT INTO workflow_runs (
+        run_id, session_id, title, mode, repo_path, base_ref, base_commit_sha,
+        concurrency_limit, state, spec_json, created_at, updated_at, blueprint_id
+      ) VALUES (?, ?, 'live', 'dag_workflow', '', '', '', 1, ?, '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?)`
+    )
+    .run(runId, `sess_${runId}`, state, blueprintId)
+}
+
+it('deletes empty default groups without resurrecting them and rebuilds groups when builtins are restored', async () => {
+  const { root, db, control } = await harness()
+  const custom = data(control.blueprints.createGroup({ name: '临时分组' }))
+  const live = data(
+    control.blueprints.createBlueprint({
+      ...definition(),
+      groupId: custom.group.groupId,
+      name: 'live mode'
+    })
+  )
+  insertBlueprintRun(db, 'run_grouplive01', live.blueprint.blueprintId, 'Running')
+  expect(control.blueprints.deleteGroup(custom.group.groupId)).toMatchObject({
+    ok: false,
+    code: 'INVALID_STATE_TRANSITION',
+    message: '存在运行中任务，请先停止'
+  })
+  db.rawDb()
+    .prepare(`UPDATE workflow_runs SET state = 'Completed' WHERE run_id = ?`)
+    .run('run_grouplive01')
+  expect(control.blueprints.deleteGroup(custom.group.groupId).ok).toBe(false)
+  expect(data(await control.blueprints.deleteBlueprint(live.blueprint.blueprintId)).deleted).toBe(
+    true
+  )
+  expect(data(control.blueprints.deleteGroup(custom.group.groupId)).deleted).toBe(true)
+
+  const hidden = control.blueprints
+    .listBlueprints()
+    .blueprints.find((blueprint) => blueprint.blueprintId === 'blueprint_development')
+  expect(hidden?.groupId).toBe('group_development')
+  for (const blueprint of control.blueprints
+    .listBlueprints()
+    .blueprints.filter((item) => item.isBuiltin)) {
+    expect(data(await control.blueprints.deleteBlueprint(blueprint.blueprintId)).deleted).toBe(true)
+  }
+  db.blueprints.putBlueprint(hidden!)
+  insertBlueprintRun(db, 'run_hiddendev01', 'blueprint_development', 'Running')
+  expect(
+    control.blueprints
+      .listBlueprints()
+      .blueprints.some((item) => item.blueprintId === 'blueprint_development')
+  ).toBe(false)
+
+  expect(data(control.blueprints.deleteGroup('group_development')).deleted).toBe(true)
+  expect(data(control.blueprints.deleteGroup('group_content')).deleted).toBe(true)
+  expect(db.blueprints.getBlueprint('blueprint_development')).toBeNull()
+  expect(db.blueprints.getGroup('group_development')).toBeNull()
+  expect(db.blueprints.getGroup('group_content')).toBeNull()
+
+  db.close()
+  const reopened = new WorkflowDb(join(root, 'workflow.sqlite'))
+  try {
+    expect(reopened.blueprints.getGroup('group_development')).toBeNull()
+    expect(reopened.blueprints.getGroup('group_content')).toBeNull()
+    expect(reopened.blueprints.listBlueprints().some((item) => item.isBuiltin)).toBe(false)
+    const sandbox = new NodeSandboxManager({
+      db: reopened,
+      worktreeRoot: join(root, 'wt-reopen'),
+      runDataRoot: join(root, 'runs-reopen')
+    })
+    const restored = new WorkflowControlService(
+      new WorkflowEngine(reopened, sandbox, new CliAdapterRegistry())
+    ).blueprints.restoreBuiltinBlueprints().blueprints
+    expect(reopened.blueprints.getGroup('group_development')).toMatchObject({
+      name: '研发与审计',
+      isBuiltin: true
+    })
+    expect(reopened.blueprints.getGroup('group_content')).toMatchObject({
+      name: '内容与脚本',
+      isBuiltin: true
+    })
+    expect(restored.map((item) => item.blueprintId)).toEqual(
+      expect.arrayContaining(['blueprint_development', 'blueprint_assessment', 'blueprint_content'])
+    )
+  } finally {
+    reopened.close()
+  }
 })
 
 it('translates solo trust, setup, and bare Internal errors without leaking protocol text', () => {

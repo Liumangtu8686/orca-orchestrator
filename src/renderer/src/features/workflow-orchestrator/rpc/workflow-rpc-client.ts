@@ -197,6 +197,7 @@ export const workflowRpcClient = {
     activeTransport.call('workflow.blueprint.update', params),
   deleteBlueprint: (params: RpcSendParams<'workflow.blueprint.delete'>) =>
     activeTransport.call('workflow.blueprint.delete', params),
+  restoreBuiltinBlueprints: () => activeTransport.call('workflow.blueprint.restoreBuiltins', {}),
   runBlueprint: (params: RpcSendParams<'workflow.blueprint.run'>) =>
     activeTransport.call('workflow.blueprint.run', params),
   listBlueprintRuns: (params: RpcSendParams<'workflow.blueprint.listRuns'>) =>

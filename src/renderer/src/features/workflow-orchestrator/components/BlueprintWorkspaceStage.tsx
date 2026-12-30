@@ -78,6 +78,7 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
   const runBlueprint = useWorkflowOrchestratorStore((s) => s.runBlueprint)
   const cancelRun = useWorkflowOrchestratorStore((s) => s.cancelRun)
   const decideBlueprintGate = useWorkflowOrchestratorStore((s) => s.decideBlueprintGate)
+  const deleteRunThread = useWorkflowOrchestratorStore((s) => s.deleteRunThread)
   const startNewBlueprintDraft = useWorkflowOrchestratorStore((s) => s.startNewBlueprintDraft)
 
   const [taskTextByBp, setTaskTextByBp] = useState<Record<string, string>>({})
@@ -515,6 +516,7 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
           runs={blueprintRuns}
           activeRunId={activeRunId}
           onSelectRun={(runId) => void selectBlueprintRun(blueprint.blueprintId, runId)}
+          onDeleteRun={(runId) => void deleteRunThread(runId)}
           onClose={() => setHistoryOpen(false)}
         />
       ) : null}
