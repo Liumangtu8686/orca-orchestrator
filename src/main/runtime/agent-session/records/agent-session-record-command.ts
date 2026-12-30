@@ -88,6 +88,7 @@ export type AgentSessionRecordCommand =
       now: number
     }
   | { kind: 'launch-directory'; launchDirectory: string; now: number }
+  | { kind: 'orchestrator-origin'; now: number }
   | { kind: 'options'; args: AgentSessionOptionsReplacement }
   | { kind: 'pick-option'; args: AgentSessionOptionPick }
   | { kind: 'ran-options'; args: AgentSessionRanOptions }
@@ -182,6 +183,12 @@ export function applyAgentSessionRecordCommand(
       break
     case 'launch-directory':
       next = pinAgentSessionRecordLaunchDirectory(record, command.launchDirectory, command.now)
+      break
+    case 'orchestrator-origin':
+      next =
+        record.origin === 'orchestrator'
+          ? record
+          : { ...record, origin: 'orchestrator', updatedAt: command.now }
       break
     case 'options':
       next = replaceAgentSessionRecordOptions(record, command.args)

@@ -42,7 +42,7 @@ export function AutonomousSaveTemplateBar({
         className="flex items-center gap-2 text-xs text-[#10B981]"
       >
         <Check size={13} aria-hidden />
-        <span>已存入常用流程</span>
+        <span>已存入启动模板</span>
         <button
           type="button"
           data-testid="autonomous-finetune-template-btn"
@@ -113,7 +113,7 @@ export function AutonomousSaveTemplateBar({
       className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#1C1C1F] px-2.5 text-xs text-[#D4D4D8] transition-colors hover:bg-[#232327] hover:text-[#F4F4F5]"
     >
       <BookmarkPlus size={12} aria-hidden />
-      <span>存为常用流程</span>
+      <span>存为启动模板</span>
     </button>
   )
 }

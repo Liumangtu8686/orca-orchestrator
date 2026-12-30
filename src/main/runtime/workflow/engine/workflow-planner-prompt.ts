@@ -122,7 +122,7 @@ export function buildPlannerPrompt(
     '你是多模型编排规划器。请仅返回一个合法 JSON 对象，不要输出任何额外说明或 Markdown 以外的文字。',
     '核心编排与分级选型纪律：',
     '1. 设计 1~4 个串行阶段（stages），每个阶段可包含 1~3 个并行节点（nodes）。',
-    `2. 当前工作区策略：${params.workspacePolicy}${isGit ? '（Git 仓库，可写节点用 isolated_worktree，只读审阅用 readonly_base）' : '（非 Git 环境，所有节点 workspacePolicy 必须为 ' + params.workspacePolicy + '，edgeTransferMode 必须为 summary_diff）'}。`,
+    `2. 当前工作区策略：${params.workspacePolicy}${isGit ? '（Git 仓库，可写节点用 isolated_worktree，只读审阅用 readonly_base）' : `（非 Git 环境，所有节点 workspacePolicy 必须为 ${params.workspacePolicy}，edgeTransferMode 必须为 summary_diff）`}。`,
     '3. 可用在线 AI CLI（只能从下面列表选 cliId 与 model）：',
     ...cliLines,
     '4. 严禁无脑全部选用最贵旗舰模型，必须按任务分级选型：',
@@ -136,7 +136,7 @@ export function buildPlannerPrompt(
       ? `6. 当前工作区可用技能目录（仅当任务高度匹配时才填入节点 pinnedSkills，最多 3 个，严禁编造）：\n${skillLines.join('\n')}`
       : '',
     'JSON Schema:',
-    '{"title":"简短中文标题","rationale":"一句话说明编排与选型思路","stages":[{"edgeTransferMode":"summary_diff|inherit_patch","nodes":[{"title":"节点短标题","cliId":"codex|kiro|agy|shell","model":"模型id或null","effort":"low|medium|high|null","role":"executor|reviewer|aggregator","prompt":"该节点聚焦职责或shell命令","workspacePolicy":"isolated_worktree|readonly_base|ephemeral_dir|none","approvalPolicy":"auto|after_run","mcpPolicy":"inherit|disabled","pinnedSkills":["可选技能名"]}]}]}',
+    `{"title":"简短中文标题","rationale":"一句话说明编排与选型思路","stages":[{"edgeTransferMode":"summary_diff|inherit_patch","nodes":[{"title":"节点短标题","cliId":"${[...onlineClis.map((c) => c.id), 'shell'].join('|')}","model":"模型id或null","effort":"low|medium|high|null","role":"executor|reviewer|aggregator","prompt":"该节点聚焦职责或shell命令","workspacePolicy":"isolated_worktree|readonly_base|ephemeral_dir|none","approvalPolicy":"auto|after_run","mcpPolicy":"inherit|disabled","pinnedSkills":["可选技能名"]}]}]}`,
     prevSummary ? `\n上一轮摘要参考：\n${prevSummary}` : '',
     isIncremental
       ? `\n原始编排目标：\n${draftGoal}\n\n当前已有轨道：\n${trackSummary}\n\n请基于以上现有轨道按下面的修改意见做增量重排：\n${userGoal}`

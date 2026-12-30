@@ -49,11 +49,14 @@ export type AutonomousCircuitBreakerReason =
   | 'permission_blocked'
   | 'safety_valve'
 
+export type AutonomousOptionIntent = 'continue' | 'pause' | 'cancel'
+
 export type AutonomousAskUserPrompt = {
   stepIndex: number
   title: string
   question: string
   options: string[]
+  optionIntents?: AutonomousOptionIntent[]
   recommendedIndex: number
   breakerReason?: AutonomousCircuitBreakerReason | null
   createdAt: string
@@ -61,6 +64,7 @@ export type AutonomousAskUserPrompt = {
 
 export type AutonomousUserReply = {
   selectedOption: string | null
+  optionIntent?: AutonomousOptionIntent | null
   freeText: string | null
   repliedAt: string
 }
@@ -87,6 +91,7 @@ export type AutonomousStatus =
   | 'deciding'
   | 'executing_step'
   | 'waiting_user_reply'
+  | 'paused'
   | 'finished'
   | 'failed'
   | 'cancelled'
@@ -105,5 +110,7 @@ export type AutonomousRuntimeState = {
   lastKnownDiffFingerprint: string | null
   lastKnownConclusionHash: string | null
   safetyValveLimit: number
+  /** One-shot instruction injected into the next coordinator decision. */
+  coordinatorDirective?: string | null
   updatedAt: string
 }

@@ -31,7 +31,7 @@ export const BlueprintNodeSchema = z.discriminatedUnion('nodeKind', [
   z.strictObject({
     ...base,
     nodeKind: z.literal('ai'),
-    cliId: z.enum(['agy', 'codex', 'gemini', 'claude', 'kiro', 'custom']),
+    cliId: z.enum(['agy', 'codex', 'gemini', 'claude', 'kiro', 'cursor', 'grok', 'custom']),
     customCommandRef: z
       .string()
       .regex(/^[a-z0-9_-]{1,48}$/)

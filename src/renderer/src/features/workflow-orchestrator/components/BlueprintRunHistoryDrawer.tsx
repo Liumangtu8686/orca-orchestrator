@@ -19,6 +19,8 @@ function runStateLabelZh(state: WorkflowRunListItem['state']): string {
     case 'Blocked':
     case 'WaitingUserReply':
       return '待人工确认'
+    case 'Paused':
+      return '已暂停'
     case 'Completed':
       return '已完成'
     case 'Failed':

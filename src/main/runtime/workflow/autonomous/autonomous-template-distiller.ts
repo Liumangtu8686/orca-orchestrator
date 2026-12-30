@@ -110,11 +110,11 @@ export function saveAutonomousRunAsTemplate(args: {
     return failMutation('RUN_NOT_FOUND', `Run ${args.runId} not found`)
   }
   if (run.spec.orchestrationMode !== 'autonomous') {
-    return failMutation('INVALID_STATE_TRANSITION', '仅支持从全自动推进完成的任务中提炼常用流程。')
+    return failMutation('INVALID_STATE_TRANSITION', '仅支持从已完成的全自动任务存为启动模板。')
   }
   const autonomous = args.db.getAutonomousState(args.runId)
   if (!autonomous || (autonomous.status !== 'finished' && run.state !== 'Completed')) {
-    return failMutation('INVALID_STATE_TRANSITION', '请等待全自动任务成功结束后再保存为常用流程。')
+    return failMutation('INVALID_STATE_TRANSITION', '请等待全自动任务成功结束后再存为启动模板。')
   }
   const stages = distillAutonomousRunToTemplateStages({
     db: args.db,
@@ -124,13 +124,13 @@ export function saveAutonomousRunAsTemplate(args: {
   if (stages.length === 0) {
     return failMutation(
       'SCHEMA_VALIDATION_FAILED',
-      '本次全自动任务没有可提炼的有效执行步骤，无法保存为常用流程。'
+      '本次全自动任务没有可提炼的有效执行步骤，无法存为启动模板。'
     )
   }
   const nodeCount = stages.reduce((acc, s) => acc + s.nodes.length, 0)
   return saveWorkflowTemplate(args.db, {
     name: args.name,
-    description: args.description?.trim() || `${stages.length} 阶段 · ${nodeCount} 步骤常用流程`,
+    description: args.description?.trim() || `${stages.length} 阶段 · ${nodeCount} 步骤启动模板`,
     mode: 'dag_workflow',
     stages
   })

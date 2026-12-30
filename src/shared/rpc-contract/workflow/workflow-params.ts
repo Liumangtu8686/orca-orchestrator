@@ -22,7 +22,7 @@ const ExpectedArtifactParam = lazyZodSchema(() =>
 )
 
 const WorkflowCliIdEnum = lazyZodSchema(() =>
-  z.enum(['agy', 'codex', 'gemini', 'claude', 'kiro', 'shell', 'custom'])
+  z.enum(['agy', 'codex', 'gemini', 'claude', 'kiro', 'cursor', 'grok', 'shell', 'custom'])
 )
 
 const WorkflowNodeParam = lazyZodSchema(() =>
@@ -265,6 +265,7 @@ export const WorkflowRunListParams = lazyZodSchema(() =>
         'Created',
         'Running',
         'WaitingUserReply',
+        'Paused',
         'Blocked',
         'Completed',
         'Failed',
@@ -447,6 +448,7 @@ export const WorkflowAutonomousReplyParams = lazyZodSchema(() =>
     runId: LowercaseRunId,
     idempotencyKey: IdempotencyKey,
     selectedOption: z.string().trim().min(1).max(400).nullable().optional(),
+    optionIntent: z.enum(['continue', 'pause', 'cancel']).nullable().optional(),
     freeText: z.string().trim().max(8192).nullable().optional()
   })
 )

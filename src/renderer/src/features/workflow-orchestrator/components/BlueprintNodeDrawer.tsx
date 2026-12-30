@@ -1,4 +1,12 @@
 import React from 'react'
+import {
+  firstNonBlank,
+  foldLiveStreamText,
+  isLiveAttemptStatus,
+  liveRoundLabel,
+  preferAttemptList,
+  resolveAttemptDurationMs
+} from '../../../../../shared/workflow/blueprint-live-attempt'
 import { Code2, FileText, RotateCcw, Terminal, Users, X } from 'lucide-react'
 import { CommentMarkdownAsync } from '@/components/comment-markdown/comment-markdown-lazy'
 import { cn } from '@/lib/class-names'
@@ -16,6 +24,9 @@ import type { BlueprintAutoSaveStatus, BlueprintNodeDrawerTab } from '../store/o
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
 import { BlueprintNodeConfigForm } from './BlueprintNodeConfigForm'
 import { formatDurationMs, nodeStatusLabel } from './status-helpers'
+import { useLiveClock } from './use-live-clock'
+
+const EMPTY_CHUNKS: readonly string[] = []
 
 type BlueprintNodeDrawerProps = {
   blueprint: WorkflowBlueprint
@@ -33,33 +44,58 @@ type BlueprintNodeDrawerProps = {
   canDelete: boolean
   onSaveNode: (updatedNode: BlueprintNode) => Promise<boolean>
   onDeleteNode: () => void
+  liveChunks?: readonly string[]
 }
 
 function BlueprintNodeLivePanel({
   node,
   snapshot,
   runtime,
-  detail
+  detail,
+  liveChunks = EMPTY_CHUNKS
 }: {
   node: BlueprintNode
   snapshot: WorkflowRunSnapshot | null
   runtime?: NodeRuntimeRecord
   detail?: WorkflowNodeDetailResult
+  liveChunks?: readonly string[]
 }): React.JSX.Element {
   const bpState = snapshot?.blueprintState ?? null
-  const attempts = (detail?.blueprintAttempts ?? bpState?.attempts ?? []).filter(
-    (a) => a.nodeId === node.nodeId
+  const attempts = preferAttemptList(
+    (detail?.blueprintAttempts ?? []).filter((a) => a.nodeId === node.nodeId),
+    (bpState?.attempts ?? []).filter((a) => a.nodeId === node.nodeId)
   )
   const rejectHistory = (detail?.rejectHistory ?? bpState?.rejectHistory ?? []).filter(
     (h) => h.fromNodeId === node.nodeId || h.toNodeId === node.nodeId
   )
+  const liveAttempt = Boolean(runtime && isLiveAttemptStatus(runtime.status))
+  const nowMs = useLiveClock(liveAttempt)
+  const roundLabel = liveRoundLabel(runtime?.attemptSeq ?? 1, runtime?.status)
+  const durationMs = runtime
+    ? resolveAttemptDurationMs({
+        status: runtime.status,
+        attemptStartedAt: runtime.attemptStartedAt,
+        usageDurationMs: runtime.usage.durationMs,
+        previousDurationMs: attempts.at(-1)?.durationMs ?? 0,
+        nowMs
+      })
+    : 0
+  const durationText =
+    liveAttempt && durationMs < 1000 ? '0s' : durationMs > 0 ? formatDurationMs(durationMs) : '—'
+  const shownAttemptSeq = liveAttempt ? runtime?.attemptSeq : attempts.at(-1)?.attemptSeq
+  const priorAttempts = attempts.filter((attempt) => attempt.attemptSeq !== shownAttemptSeq)
+  const liveText = liveAttempt ? foldLiveStreamText(liveChunks).trim() : ''
   const titleById = new Map(
     (bpState?.blueprint.stages ?? []).flatMap((s) => s.nodes.map((n) => [n.nodeId, n.title]))
   )
   const rawCleanedSummary = cleanStructuredStreamText(
     runtime?.status === 'Error'
-      ? (runtime.lastError?.message ?? detail?.manifest?.summary ?? attempts.at(-1)?.summary ?? '')
-      : (detail?.manifest?.summary ?? attempts.at(-1)?.summary ?? '')
+      ? firstNonBlank(
+          runtime.lastError?.message,
+          detail?.manifest?.summary,
+          attempts.at(-1)?.summary
+        )
+      : firstNonBlank(detail?.manifest?.summary, attempts.at(-1)?.summary)
   )
   const cleanedSummary =
     runtime?.status === 'Error' && node.nodeKind === 'ai'
@@ -81,23 +117,46 @@ function BlueprintNodeLivePanel({
       <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.08] bg-[#141416] p-3 text-xs">
         <div>
           <div className="text-[11px] text-[#71717A]">当前状态</div>
-          <div className="mt-0.5 font-medium text-[#F4F4F5]">
-            {runtime ? nodeStatusLabel(runtime.status) : '待执行'}
+          <div
+            className="mt-0.5 font-medium text-[#F4F4F5]"
+            data-testid="blueprint-node-round-label"
+          >
+            {roundLabel ?? (runtime ? nodeStatusLabel(runtime.status) : '待执行')}
           </div>
         </div>
         <div>
-          <div className="text-[11px] text-[#71717A]">累计耗时</div>
-          <div className="mt-0.5 font-mono text-[#F4F4F5]">
-            {formatDurationMs(runtime?.usage.durationMs)}
+          <div className="text-[11px] text-[#71717A]">本轮耗时</div>
+          <div className="mt-0.5 font-mono text-[#F4F4F5]" data-testid="blueprint-node-duration">
+            {durationText}
           </div>
         </div>
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <div className="text-xs font-medium text-[#D4D4D8]">执行输出</div>
-        {cleanedSummary ? (
-          <div className="orca-orch-markdown rounded-xl border border-white/[0.08] bg-[#141416] p-3 text-xs">
-            <CommentMarkdownAsync content={cleanedSummary} />
+        <div className="text-xs font-medium text-[#D4D4D8]">
+          {liveAttempt ? '本轮执行输出' : '执行输出'}
+        </div>
+        {liveAttempt ? (
+          liveText ? (
+            <div
+              data-testid="blueprint-node-live-output"
+              className="orca-orch-markdown scrollbar-sleek max-h-72 overflow-auto rounded-xl border border-white/[0.08] bg-[#141416] p-3 text-xs"
+            >
+              <CommentMarkdownAsync content={liveText} />
+            </div>
+          ) : (
+            <div className="rounded-xl border border-white/[0.06] bg-[#141416]/60 p-3 text-xs text-[#71717A]">
+              本轮输出生成中
+            </div>
+          )
+        ) : cleanedSummary || foldLiveStreamText(liveChunks).trim() ? (
+          <div
+            data-testid="blueprint-node-settled-output"
+            className="orca-orch-markdown rounded-xl border border-white/[0.08] bg-[#141416] p-3 text-xs"
+          >
+            <CommentMarkdownAsync
+              content={cleanedSummary || foldLiveStreamText(liveChunks).trim()}
+            />
           </div>
         ) : (
           <div className="rounded-xl border border-white/[0.06] bg-[#141416]/60 p-3 text-xs text-[#71717A]">
@@ -105,6 +164,28 @@ function BlueprintNodeLivePanel({
           </div>
         )}
       </div>
+
+      {priorAttempts.length > 0 ? (
+        <details className="rounded-xl border border-white/[0.08] bg-[#141416]/70 px-3 py-2 text-xs">
+          <summary className="cursor-pointer text-[#A1A1AA]">
+            上一轮记录（{priorAttempts.length}）
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
+            {priorAttempts.map((attempt) => (
+              <div key={`${attempt.attemptSeq}_${attempt.createdAt}`} className="text-[#D4D4D8]">
+                <div className="text-[11px] text-[#71717A]">
+                  第 {attempt.attemptSeq} 轮 · {formatDurationMs(attempt.durationMs)}
+                </div>
+                {attempt.summary ? (
+                  <div className="mt-1 whitespace-pre-wrap text-[11.5px] leading-relaxed">
+                    {attempt.summary}
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </details>
+      ) : null}
 
       {artifacts.length > 0 ? (
         <div className="flex flex-col gap-1.5">
@@ -170,7 +251,8 @@ export function BlueprintNodeDrawer({
   autoSaveStatus,
   canDelete,
   onSaveNode,
-  onDeleteNode
+  onDeleteNode,
+  liveChunks = EMPTY_CHUNKS
 }: BlueprintNodeDrawerProps): React.JSX.Element {
   const isEditMode = viewMode === 'edit'
   const effectiveTab = isEditMode ? 'config' : tab
@@ -248,6 +330,7 @@ export function BlueprintNodeDrawer({
             snapshot={snapshot}
             runtime={runtime}
             detail={detail}
+            liveChunks={liveChunks}
           />
         ) : (
           <>

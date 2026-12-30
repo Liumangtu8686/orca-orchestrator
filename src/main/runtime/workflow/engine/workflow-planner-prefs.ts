@@ -11,13 +11,21 @@ import type { WorkflowDb } from '../db/workflow-db'
 import { failMutation } from './workflow-interventions'
 
 const PLANNER_PREF_META_KEY = 'planner_model_pref_v1'
-export const PLANNER_CLI_FALLBACK_ORDER: WorkflowCliId[] = ['codex', 'kiro', 'agy']
+export const PLANNER_CLI_FALLBACK_ORDER: WorkflowCliId[] = [
+  'codex',
+  'kiro',
+  'agy',
+  'grok',
+  'cursor'
+]
 
 function isValidPlannerCliId(value: unknown): value is WorkflowCliId {
   return (
     value === 'codex' ||
     value === 'kiro' ||
     value === 'agy' ||
+    value === 'grok' ||
+    value === 'cursor' ||
     value === 'claude' ||
     value === 'gemini'
   )

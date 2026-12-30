@@ -56,6 +56,7 @@ type DraftActionDeps = {
   get: StoreApi<OrchestratorStore>['getState']
   set: StoreApi<OrchestratorStore>['setState']
   bumpPaneEpoch: (paneId: PaneId) => number
+  releasePaneSendGuard: (paneId: PaneId) => void
   syncStreams: () => void
 }
 
@@ -63,6 +64,7 @@ export function createDraftActions({
   get,
   set,
   bumpPaneEpoch,
+  releasePaneSendGuard,
   syncStreams
 }: DraftActionDeps): Pick<
   OrchestratorStore,
@@ -84,6 +86,7 @@ export function createDraftActions({
   return {
     startNewDraftInPane: (paneId, mode = 'single_chat') => {
       bumpPaneEpoch(paneId)
+      releasePaneSendGuard(paneId)
       void get().cancelPlanInPane(paneId)
       const onlineCli =
         (get().clis.find((c) => c.adapterRegistered && c.online)?.id as
@@ -111,10 +114,11 @@ export function createDraftActions({
           [paneId]: {
             paneId,
             runId: null,
+            soloThreadId: null,
             draftSyncedFromRunId: null,
             draft: {
               ...fresh,
-              ...(inheritedProject ?? {})
+              ...inheritedProject
             }
           }
         }

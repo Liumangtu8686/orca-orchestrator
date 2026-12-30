@@ -277,15 +277,13 @@ describe('Phase 4B frontend empty-input launch, draftGoal incremental replan, an
   })
 
   it('optimistically updates plannerModelPref immediately and rolls back on RPC failure', async () => {
-    let resolveRpc: ((v: unknown) => void) | null = null
+    let resolveRpc: (value: unknown) => void = () => {}
+    const rpcResult = new Promise<unknown>((resolve) => {
+      resolveRpc = resolve
+    })
     const transport: WorkflowRpcTransport = {
-      call: vi.fn(
-        () =>
-          new Promise((resolve) => {
-            resolveRpc = resolve
-          })
-      ),
-      subscribeEvents: vi.fn(async () => ({ unsubscribe: () => {} }))
+      call: (() => rpcResult) as unknown as WorkflowRpcTransport['call'],
+      subscribeEvents: async () => ({ unsubscribe: () => {} })
     }
     setWorkflowRpcTransport(transport)
 
@@ -306,7 +304,7 @@ describe('Phase 4B frontend empty-input launch, draftGoal incremental replan, an
       effort: 'high'
     })
 
-    resolveRpc?.({ ok: false, code: 'INTERNAL_ERROR', message: 'disk locked' })
+    resolveRpc({ ok: false, code: 'INTERNAL_ERROR', message: 'disk locked' })
     const ok = await pending
     expect(ok).toBe(false)
     // Rolled back to previous model with error notice
@@ -369,7 +367,7 @@ describe('Phase 4B frontend empty-input launch, draftGoal incremental replan, an
 })
 
 function buildStaleGoalTransport(
-  createPayloads: Array<{ title: string; nodes: Array<{ prompt: string }> }>
+  createPayloads: { title: string; nodes: { prompt: string }[] }[]
 ): WorkflowRpcTransport {
   const planResult: WorkflowDraftPlanResult = {
     requestId: 'plan_stale_test',
@@ -405,7 +403,7 @@ function buildStaleGoalTransport(
         return { ok: true, data: planResult } as never
       }
       if (method === 'workflow.run.create') {
-        const p = params as { title: string; nodes: Array<{ prompt: string }> }
+        const p = params as { title: string; nodes: { prompt: string }[] }
         createPayloads.push(p)
         runSeq += 1
         const runId = `run_clean_${runSeq}`
@@ -459,7 +457,7 @@ function buildStaleGoalTransport(
 
 describe('draftGoal and title isolation regression', () => {
   it('prevents stale draftGoal/title across delete-all, add-before-delete, and clearDraftTrack flows', async () => {
-    const createPayloads: Array<{ title: string; nodes: Array<{ prompt: string }> }> = []
+    const createPayloads: { title: string; nodes: { prompt: string }[] }[] = []
     setWorkflowRpcTransport(buildStaleGoalTransport(createPayloads))
 
     // 1. Delete all planned nodes one by one, drag in shell, empty-input launch

@@ -202,7 +202,11 @@ export function buildBlueprintModelChoices(
   const hasRadarData = clis.length > 0
   const choices: BlueprintModelChoice[] = []
   const seen = new Set<string>()
-  const pushChoice = (cliId: Exclude<WorkflowCliId, 'shell'>, model: string | null): void => {
+  const pushChoice = (
+    cliId: Exclude<WorkflowCliId, 'shell'>,
+    model: string | null,
+    displayLabel?: string
+  ): void => {
     const val = `${cliId}::${model ?? ''}`
     if (seen.has(val)) {
       return
@@ -210,8 +214,9 @@ export function buildBlueprintModelChoices(
     seen.add(val)
     const entry = cliById.get(cliId)
     const installed = !hasRadarData || cliId === 'custom' || Boolean(entry?.installed)
-    const baseLabel = model
-      ? `${friendlyCliToolName(cliId)} · ${model}`
+    const modelText = displayLabel?.trim() || model
+    const baseLabel = modelText
+      ? `${friendlyCliToolName(cliId)} · ${modelText}`
       : `${friendlyCliToolName(cliId)} · 默认模型`
     choices.push({
       value: val,
@@ -222,24 +227,32 @@ export function buildBlueprintModelChoices(
     })
   }
 
-  pushChoice(currentCliId, currentModel)
-  const orderedClis = [...clis].sort((a, b) => Number(b.installed) - Number(a.installed))
-  for (const cli of orderedClis) {
-    if (cli.id === 'shell' || cli.id === 'custom' || !cli.adapterRegistered) {
-      continue
-    }
+  const installedClis = clis.filter(
+    (cli) => cli.id !== 'shell' && cli.id !== 'custom' && cli.adapterRegistered && cli.installed
+  )
+  const currentIsInstalledListed = installedClis.some(
+    (cli) =>
+      cli.id === currentCliId &&
+      (cli.availableModels.length === 0
+        ? (cli.defaultModel ?? null) === currentModel
+        : cli.availableModels.some((m) => m.id === currentModel))
+  )
+
+  // Only echo the current selection first when it is missing locally or absent from probed catalogs.
+  if (!currentIsInstalledListed) {
+    pushChoice(currentCliId, currentModel)
+  }
+
+  for (const cli of installedClis) {
     const id = cli.id as Exclude<WorkflowCliId, 'shell'>
     if (cli.availableModels.length === 0) {
       pushChoice(id, cli.defaultModel)
     } else {
       for (const m of cli.availableModels) {
-        pushChoice(id, m.id)
+        pushChoice(id, m.id, m.label)
       }
     }
   }
-  pushChoice('codex', 'gpt-6.1-sol')
-  pushChoice('codex', 'gpt-5.6-sol')
-  pushChoice('agy', 'Gemini 4 Neon')
   return choices
 }
 

@@ -14,8 +14,10 @@ import {
   scrollCanvasNodeIntoView,
   type BlueprintCanvasViewMode
 } from '../utils/blueprint-canvas-layout'
+import { chunksForAttempt } from '../../../../../shared/workflow/blueprint-live-attempt'
 import { BlueprintEmptyCanvas } from './BlueprintEmptyCanvas'
 import { BlueprintNodeCard } from './BlueprintNodeCard'
+import { collectTriggeredRejectIds, onBlankCanvasClick } from './blueprint-canvas-dismiss'
 
 type BlueprintStateMachineCanvasProps = {
   blueprint: WorkflowBlueprint
@@ -35,6 +37,8 @@ type BlueprintStateMachineCanvasProps = {
   onDeleteNode?: (stageId: string, nodeId: string) => void
   onDeleteEmptyStage?: (stageId: string) => void
   onDecideGate: (nodeId: string, decision: 'approve' | 'reject', comment: string) => void
+  onBackgroundClick?: () => void
+  liveLogsByNode?: Record<string, { chunk: string; attemptSeq?: number }[]>
 }
 
 export function BlueprintStateMachineCanvas({
@@ -54,7 +58,9 @@ export function BlueprintStateMachineCanvas({
   onRenameStage,
   onDeleteNode,
   onDeleteEmptyStage,
-  onDecideGate
+  onDecideGate,
+  onBackgroundClick,
+  liveLogsByNode
 }: BlueprintStateMachineCanvasProps): React.JSX.Element {
   const [editingStageId, setEditingStageId] = useState<string | null>(null)
   const [stageTitleDraft, setStageTitleDraft] = useState('')
@@ -119,18 +125,11 @@ export function BlueprintStateMachineCanvas({
   const activeStageIndex = bpState?.stageIndex ?? -1
   const runCompleted = !isEditMode && snapshot?.run.state === 'Completed'
 
-  const triggeredDropIds = new Set<string>()
-  const triggeredTargetIds = new Set<string>()
-  if (!isEditMode) {
-    for (const item of rejectHistory) {
-      triggeredDropIds.add(item.fromNodeId)
-      triggeredTargetIds.add(item.toNodeId)
-    }
-    if (activeReject) {
-      triggeredDropIds.add(activeReject.fromNodeId)
-      triggeredTargetIds.add(activeReject.toNodeId)
-    }
-  }
+  const { dropIds: triggeredDropIds, targetIds: triggeredTargetIds } = collectTriggeredRejectIds(
+    rejectHistory,
+    activeReject,
+    !isEditMode
+  )
   const latestReject = activeReject ?? rejectHistory.at(-1) ?? null
   const hasTriggeredReject = triggeredDropIds.size > 0
   const totalNodeCount = effectiveBlueprint.stages.reduce((sum, s) => sum + s.nodes.length, 0)
@@ -161,10 +160,12 @@ export function BlueprintStateMachineCanvas({
       data-testid="blueprint-state-machine-canvas"
       data-view-mode={viewMode}
       className="relative flex min-h-0 flex-1 overflow-auto scrollbar-sleek"
+      onClick={(event) => onBlankCanvasClick(event, onBackgroundClick)}
     >
       <div
         className="relative mx-auto my-auto shrink-0"
         style={{ width: layout.width + (selectedNodeId ? 96 : 0), height: layout.height }}
+        onClick={(event) => onBlankCanvasClick(event, onBackgroundClick)}
       >
         {/* SVG Layer: forward directional arrows + unified bottom return track */}
         <svg
@@ -502,6 +503,10 @@ export function BlueprintStateMachineCanvas({
                   onDeleteNode ? () => onDeleteNode(nodeLayout.stageId, node.nodeId) : undefined
                 }
                 onDecideGate={(decision, comment) => onDecideGate(node.nodeId, decision, comment)}
+                liveChunks={chunksForAttempt(
+                  liveLogsByNode?.[node.nodeId] ?? [],
+                  runtimeById.get(node.nodeId)?.attemptSeq ?? 1
+                )}
               />
             </div>
           )

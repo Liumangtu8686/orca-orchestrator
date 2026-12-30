@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import React, { act } from 'react'
+import { act } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -144,7 +144,7 @@ function makeFailedSnapshot(bp: WorkflowBlueprint): WorkflowRunSnapshot {
         promptOverride: null,
         nativeSessionId: null,
         usage: { inputTokens: 20, outputTokens: 10, durationMs: 1200, retryCount: 0 },
-        lastError: { code: 'INTERNAL_ERROR', message: '单测执行未通过', retryable: true },
+        lastError: { code: 'INTERNAL_ERROR', message: '单测执行未通过', recoverable: true },
         attemptStartedAt: NOW,
         finishedAt: NOW
       },
@@ -639,6 +639,7 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
         'run_history'
       )
     })
+    expect(screen.queryByTestId('blueprint-back-to-edit-btn')).toBeNull()
     // Failed node shows real '未通过', and downstream transition edge stays neutral (NO contradictory green arrow!)
     expect(screen.getByTestId('blueprint-node-status-implement').textContent).toContain('未通过')
     expect(

@@ -168,6 +168,7 @@ export function buildCoordinatorDecisionPrompt(args: {
     `【用户原始目标】\n${goal}`,
     boardSummary ? `\n${boardSummary}` : '',
     `\n【已完成步骤精简回执】\n${stepHistory}`,
+    state.coordinatorDirective ? `\n${state.coordinatorDirective}` : '',
     '\n请输出下一步唯一 JSON 决策：'
   ]
     .filter(Boolean)

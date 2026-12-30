@@ -159,13 +159,17 @@ import {
   WorkflowRunSetPinnedParams
 } from './workflow/workflow-phase6a-params'
 import {
-  WorkspaceCleanupApplyRulesParams,
-  WorkspaceCleanupCodexHistoryDiskUsageParams,
-  WorkspaceCleanupDeleteOldOrcaChatsParams,
-  WorkspaceCleanupPreviewParams,
-  WorkspaceCleanupReleaseCodexHistoryDiskUsageParams,
-  WorkspaceCleanupReportUnsavedEditorsParams
-} from './workspace-cleanup/workspace-cleanup-runner-params'
+  WorkflowAutonomousResumeParams,
+  WorkflowAutonomousRetryParams,
+  WorkflowSoloDistillParams,
+  WorkflowSoloSessionEnsureParams,
+  WorkflowSoloThreadDeleteParams,
+  WorkflowSoloThreadGetParams,
+  WorkflowSoloThreadSetPinnedParams,
+  WorkflowSoloThreadSettleParams,
+  WorkflowSoloThreadUpdateModelParams,
+  WorkflowSoloThreadsListParams
+} from './workflow/workflow-phase6d-params'
 import { SetCollapsedParams } from './workspaces/workspace-view-collapse-params'
 import { RepoIconDataUrlsParams } from '../sidebar-list/catalog/repo-icon-data-urls-contract'
 import { SidebarInputsReadParams } from '../sidebar-list/feed/sidebar-inputs-feed-contract'
@@ -337,6 +341,8 @@ export const RPC_PARAMS_BY_METHOD = {
   'window.moveTabs': WindowMoveTabsParams,
   'window.release': WindowReleaseParams,
   'workflow.autonomous.reply': WorkflowAutonomousReplyParams,
+  'workflow.autonomous.resume': WorkflowAutonomousResumeParams,
+  'workflow.autonomous.retry': WorkflowAutonomousRetryParams,
   'workflow.autonomous.saveAsTemplate': WorkflowAutonomousSaveAsTemplateParams,
   'workflow.blueprint.create': WorkflowBlueprintCreateParams,
   'workflow.blueprint.delete': WorkflowBlueprintDeleteParams,
@@ -379,20 +385,17 @@ export const RPC_PARAMS_BY_METHOD = {
   'workflow.run.start': WorkflowRunStartParams,
   'workflow.run.updateBoardEntry': WorkflowRunUpdateBoardEntryParams,
   'workflow.skills.list': WorkflowSkillsListParams,
+  'workflow.solo.distill': WorkflowSoloDistillParams,
+  'workflow.solo.session.ensure': WorkflowSoloSessionEnsureParams,
+  'workflow.solo.thread.delete': WorkflowSoloThreadDeleteParams,
+  'workflow.solo.thread.get': WorkflowSoloThreadGetParams,
+  'workflow.solo.thread.setPinned': WorkflowSoloThreadSetPinnedParams,
+  'workflow.solo.thread.settle': WorkflowSoloThreadSettleParams,
+  'workflow.solo.thread.updateModel': WorkflowSoloThreadUpdateModelParams,
+  'workflow.solo.threads.list': WorkflowSoloThreadsListParams,
   'workflow.template.delete': WorkflowTemplateDeleteParams,
   'workflow.template.list': WorkflowTemplateListParams,
-  'workflow.template.save': WorkflowTemplateSaveParams,
-  'workspaceCleanup.applyRules': WorkspaceCleanupApplyRulesParams,
-  'workspaceCleanup.codexHistoryDiskUsage': WorkspaceCleanupCodexHistoryDiskUsageParams,
-  'workspaceCleanup.deleteOldOrcaChats': WorkspaceCleanupDeleteOldOrcaChatsParams,
-  'workspaceCleanup.getCachedScan': null,
-  'workspaceCleanup.oldOrcaChats': null,
-  'workspaceCleanup.orcaChatHistoryDiskUsage': null,
-  'workspaceCleanup.preview': WorkspaceCleanupPreviewParams,
-  'workspaceCleanup.releaseCodexHistoryDiskUsage':
-    WorkspaceCleanupReleaseCodexHistoryDiskUsageParams,
-  'workspaceCleanup.report': null,
-  'workspaceCleanup.reportUnsavedEditors': WorkspaceCleanupReportUnsavedEditorsParams
+  'workflow.template.save': WorkflowTemplateSaveParams
 } as const
 
 // Why: these methods bind a schema the shared contract cannot hold because its value

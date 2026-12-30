@@ -35,6 +35,9 @@ export function createAutonomousActions({
   OrchestratorStore,
   | 'launchAutonomousWorkflow'
   | 'replyAutonomousQuestion'
+  | 'resumeAutonomousRun'
+  | 'continueAutonomousRun'
+  | 'retryAutonomousRun'
   | 'saveAutonomousRunAsTemplate'
   | 'openTemplateInPlanMode'
 > {
@@ -109,12 +112,13 @@ export function createAutonomousActions({
       })
     },
 
-    replyAutonomousQuestion: async (runId, selectedOption, freeText) =>
+    replyAutonomousQuestion: async (runId, selectedOption, freeText, optionIntent = null) =>
       await withActionGuard(`auto_reply:${runId}`, async () => {
         const res = await workflowRpcClient.replyAutonomous({
           runId,
           idempotencyKey: createIdempotencyKey('reply'),
           selectedOption,
+          optionIntent,
           freeText
         })
         if (!res.ok) {
@@ -124,6 +128,140 @@ export function createAutonomousActions({
         await get().loadRunSnapshot(runId, { forceAuthoritative: true })
         void get().loadRunBoard(runId)
         void get().refreshRuns()
+        void get().refreshSoloThreads()
+        return true
+      }),
+
+    resumeAutonomousRun: async (runId, override) =>
+      await withActionGuard(`auto_resume:${runId}`, async () => {
+        const res = await workflowRpcClient.resumeAutonomous({
+          runId,
+          idempotencyKey: createIdempotencyKey('resume'),
+          ...(override
+            ? {
+                cliId: override.cliId as
+                  | 'agy'
+                  | 'codex'
+                  | 'gemini'
+                  | 'claude'
+                  | 'kiro'
+                  | 'cursor'
+                  | 'grok',
+                model: override.model,
+                effort: override.effort
+              }
+            : {})
+        })
+        if (!res.ok) {
+          set({ notice: makeNotice('error', res.message, res.code) })
+          return false
+        }
+        await get().loadRunSnapshot(runId, { forceAuthoritative: true })
+        void get().refreshRuns()
+        void get().refreshSoloThreads()
+        return true
+      }),
+
+    continueAutonomousRun: async (runId, message) => {
+      const trimmed = message.trim()
+      if (!trimmed) {
+        set({ notice: makeNotice('error', '请先输入要继续的内容。') })
+        return false
+      }
+      const guardKey = `auto_continue:${runId}`
+      if (get().inFlightActions[guardKey]) {
+        set({ notice: makeNotice('error', '上一次续聊仍在发送，请稍候。') })
+        return false
+      }
+      return await withActionGuard(guardKey, async () => {
+        const previous = get().snapshotsByRunId[runId]
+        const autonomous = previous?.snapshot.autonomous
+        if (previous && autonomous) {
+          const snap = previous.snapshot
+          const goal = snap.run.spec.autonomousConfig?.goal ?? snap.run.title
+          const nextGoal = `${goal}\n\n【用户续聊】\n${trimmed}`.slice(0, 16_000)
+          set({
+            snapshotsByRunId: {
+              ...get().snapshotsByRunId,
+              [runId]: {
+                ...previous,
+                snapshot: {
+                  ...snap,
+                  run: {
+                    ...snap.run,
+                    state: 'Running',
+                    spec: {
+                      ...snap.run.spec,
+                      autonomousConfig: snap.run.spec.autonomousConfig
+                        ? { ...snap.run.spec.autonomousConfig, goal: nextGoal }
+                        : snap.run.spec.autonomousConfig
+                    }
+                  },
+                  autonomous: {
+                    ...autonomous,
+                    status: 'deciding',
+                    failureReason: null,
+                    pendingQuestion: null
+                  }
+                }
+              }
+            }
+          })
+        }
+        try {
+          const res = await workflowRpcClient.resumeAutonomous({
+            runId,
+            idempotencyKey: createIdempotencyKey('continue'),
+            followUp: trimmed
+          })
+          if (!res.ok) {
+            set({ notice: makeNotice('error', res.message, res.code) })
+            await get().loadRunSnapshot(runId, { forceAuthoritative: true })
+            return false
+          }
+          await get().loadRunSnapshot(runId, { forceAuthoritative: true })
+          void get().loadRunBoard(runId)
+          void get().refreshRuns()
+          void get().refreshSoloThreads()
+          return true
+        } catch (err) {
+          const text = err instanceof Error ? err.message : String(err)
+          set({ notice: makeNotice('error', `续聊发送失败：${text}`) })
+          await get()
+            .loadRunSnapshot(runId, { forceAuthoritative: true })
+            .catch(() => null)
+          return false
+        }
+      })
+    },
+
+    retryAutonomousRun: async (runId, override) =>
+      await withActionGuard(`auto_retry:${runId}`, async () => {
+        const res = await workflowRpcClient.retryAutonomous({
+          runId,
+          idempotencyKey: createIdempotencyKey('retry'),
+          ...(override
+            ? {
+                cliId: override.cliId as
+                  | 'agy'
+                  | 'codex'
+                  | 'gemini'
+                  | 'claude'
+                  | 'kiro'
+                  | 'cursor'
+                  | 'grok',
+                model: override.model,
+                effort: override.effort
+              }
+            : {})
+        })
+        if (!res.ok) {
+          set({ notice: makeNotice('error', res.message, res.code) })
+          return false
+        }
+        await get().loadRunSnapshot(runId, { forceAuthoritative: true })
+        void get().refreshRuns()
+        void get().refreshSoloThreads()
         return true
       }),
 
@@ -138,7 +276,7 @@ export function createAutonomousActions({
         set({ notice: makeNotice('error', res.message, res.code) })
         return null
       }
-      set({ notice: makeNotice('success', `已保存常用流程「${res.data.template.name}」`) })
+      set({ notice: makeNotice('success', `已存入启动模板「${res.data.template.name}」`) })
       await get().refreshTemplates()
       return res.data.template
     },

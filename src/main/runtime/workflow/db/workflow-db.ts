@@ -7,6 +7,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { WorkflowBlueprintStore } from './workflow-db-blueprints'
+import { WorkflowSoloStore } from './workflow-db-solo'
 import type {
   ArtifactManifest,
   AutonomousRuntimeState,
@@ -62,6 +63,7 @@ export type ReceiptCheckResult =
 
 export class WorkflowDb {
   readonly blueprints: WorkflowBlueprintStore
+  readonly solo: WorkflowSoloStore
   private readonly db: DatabaseSync
   private inTransaction = false
   private closed = false
@@ -77,6 +79,7 @@ export class WorkflowDb {
     this.db.exec(WORKFLOW_SCHEMA_SQL)
     ensureWorkflowDbMigrations(this.db)
     this.blueprints = new WorkflowBlueprintStore(this.db)
+    this.solo = new WorkflowSoloStore(this.db)
     this.transaction(() => this.blueprints.seed())
   }
 

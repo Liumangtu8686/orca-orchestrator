@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Orca Phase 6B live Electron CDP smoke test.
+ * Orca Phase 6B/6C live Electron CDP smoke test.
  * Connects to Electron remote debugging port (default http://127.0.0.1:9433),
  * executes real coordinate mouse clicks + layout/DOM assertions, and saves screenshots.
  */
@@ -98,7 +98,14 @@ async function waitForSelector(cdp, selector, timeoutMs = 8000) {
   throw new Error(`Timed out waiting for selector: ${selector}`)
 }
 
-async function clickReal(cdp, selector, { verifyHit = true } = {}) {
+async function clickReal(cdp, selector, { verifyHit = true, scrollIntoView = false } = {}) {
+  if (scrollIntoView) {
+    await evalJs(
+      cdp,
+      `document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ inline: 'center', block: 'center' })`
+    )
+    await sleep(150)
+  }
   const info = await evalJs(
     cdp,
     `
@@ -147,6 +154,78 @@ async function saveShot(cdp, filename) {
   const outPath = join(SCREENSHOT_DIR, filename)
   await writeFile(outPath, Buffer.from(data, 'base64'))
   return outPath
+}
+
+async function verifyInstalledModelPicker(cdp, triggerSelector, label, shotName = null) {
+  await waitForSelector(cdp, triggerSelector)
+  await clickReal(cdp, triggerSelector)
+  await waitForSelector(cdp, '[data-testid="model-effort-popover"]')
+  // Wait briefly for CLI radar to finish if still loading
+  const deadline = Date.now() + 12000
+  let tabState = null
+  while (Date.now() < deadline) {
+    tabState = await evalJs(
+      cdp,
+      `
+      const popover = document.querySelector('[data-testid="model-effort-popover"]');
+      if (!popover) return null;
+      const tabs = [...popover.querySelectorAll('[data-testid^="cli-tab-"]')].map((el) =>
+        el.getAttribute('data-testid')?.replace('cli-tab-', '')
+      );
+      return { tabs };
+      `
+    )
+    if (
+      tabState &&
+      tabState.tabs.includes('agy') &&
+      tabState.tabs.includes('grok') &&
+      tabState.tabs.includes('cursor')
+    ) {
+      break
+    }
+    await sleep(300)
+  }
+  assert(
+    tabState &&
+      tabState.tabs.includes('agy') &&
+      tabState.tabs.includes('grok') &&
+      tabState.tabs.includes('cursor'),
+    `${label}: expected agy, grok, cursor tabs, got ${JSON.stringify(tabState)}`
+  )
+  assert(
+    !tabState.tabs.includes('codex') && !tabState.tabs.includes('kiro'),
+    `${label}: uninstalled codex/kiro must be hidden, got ${JSON.stringify(tabState.tabs)}`
+  )
+
+  await clickReal(cdp, '[data-testid="cli-tab-grok"]')
+  const grokModels = await evalJs(
+    cdp,
+    `return document.querySelectorAll('[data-testid="model-effort-popover"] [data-testid^="model-option-grok-"]').length`
+  )
+  assert(grokModels >= 1, `${label}: expected >= 1 grok model, got ${grokModels}`)
+
+  await clickReal(cdp, '[data-testid="cli-tab-cursor"]')
+  const cursorInfo = await evalJs(
+    cdp,
+    `
+    return {
+      models: document.querySelectorAll('[data-testid="model-effort-popover"] [data-testid^="model-option-cursor-"]').length,
+      hasFilter: Boolean(document.querySelector('[data-testid="model-effort-popover"] [data-testid="model-filter-input"]'))
+    };
+    `
+  )
+  assert(
+    cursorInfo.models >= 1,
+    `${label}: expected >= 1 cursor model, got ${JSON.stringify(cursorInfo)}`
+  )
+
+  let shotPath = null
+  if (shotName) {
+    shotPath = await saveShot(cdp, shotName)
+  }
+  await clickReal(cdp, triggerSelector)
+  await sleep(150)
+  return { tabs: tabState.tabs, grokModels, cursorModels: cursorInfo.models, shotPath }
 }
 
 function restoreElectronWindowOnWindows() {
@@ -303,9 +382,18 @@ async function main() {
       assert(ctrl.hitOk, `Topbar button ${ctrl.testId} failed elementFromPoint`)
     }
 
-    // Switch orchestrate -> solo -> orchestrate -> history open/close -> classic -> orchestrate
+    // Switch orchestrate -> solo (verify solo model picker) -> orchestrate -> history open/close -> classic -> orchestrate
     await clickReal(cdp, '[data-testid="mode-switch-single-chat"]')
     await waitForSelector(cdp, '[data-testid="split-view-toggle"]')
+    const soloPickerCheck = await verifyInstalledModelPicker(
+      cdp,
+      '[data-testid^="solo-header-model-trigger-"]',
+      'SoloChatWorkspace',
+      '06-solo-chat-model-picker-grok-cursor.png'
+    )
+    if (soloPickerCheck.shotPath) {
+      shots.push(soloPickerCheck.shotPath)
+    }
     await clickReal(cdp, '[data-testid="mode-switch-dag-workflow"]')
     await waitForSelector(cdp, '[data-testid="blueprint-sidebar"]')
     await clickReal(cdp, '[data-testid="blueprint-history-toggle"]')
@@ -366,11 +454,15 @@ async function main() {
       draftCheck.draftTitle && !draftCheck.collides,
       `Draft name collided: ${JSON.stringify(draftCheck)}`
     )
-    await waitForSelector(cdp, '[data-testid="blueprint-empty-model-picker"]')
-    await clickReal(cdp, '[data-testid="blueprint-empty-model-picker"]')
-    await waitForSelector(cdp, '[data-testid="model-effort-popover"]')
-    shots.push(await saveShot(cdp, '02-empty-draft-ai-model-picker.png'))
-    await clickReal(cdp, '[data-testid="blueprint-empty-model-picker"]')
+    const draftPickerCheck = await verifyInstalledModelPicker(
+      cdp,
+      '[data-testid="blueprint-empty-model-picker"]',
+      'BlueprintEmptyCanvas',
+      '02-empty-draft-ai-model-picker.png'
+    )
+    if (draftPickerCheck.shotPath) {
+      shots.push(draftPickerCheck.shotPath)
+    }
 
     // 4. Node delete feedback on 1 node + smooth delete on >1 nodes (on temp custom blueprint)
     await clickReal(cdp, '[data-testid="blueprint-empty-add-stage-btn"]')
@@ -384,7 +476,7 @@ async function main() {
       return active?.getAttribute('data-testid')?.replace('blueprint-item-', '') ?? null;
       `
     )
-    await clickReal(cdp, '[data-testid="node-config-delete-btn"]')
+    await clickReal(cdp, '[data-testid="node-config-delete-btn"]', { scrollIntoView: true })
     await sleep(250)
     const singleNodeNotice = await evalJs(cdp, 'return document.body.innerText')
     assert(
@@ -400,7 +492,7 @@ async function main() {
       'return document.querySelectorAll(\'[data-testid^="blueprint-node-card-"]\').length'
     )
     assert(countAfterAdd === 2, `Expected 2 nodes after add, got ${countAfterAdd}`)
-    await clickReal(cdp, '[data-testid="node-config-delete-btn"]')
+    await clickReal(cdp, '[data-testid="node-config-delete-btn"]', { scrollIntoView: true })
     await sleep(350)
     const countAfterDel = await evalJs(
       cdp,
@@ -439,6 +531,44 @@ async function main() {
     await clickReal(cdp, '[data-testid="blueprint-ai-adjust-btn"]')
     await sleep(200)
 
+    // 5b. Open first AI node in builtin blueprint and verify node-config-model-select shows agy/grok/cursor and hides codex/kiro
+    const firstAiCardSelector = await evalJs(
+      cdp,
+      `
+      const cards = [...document.querySelectorAll('[data-testid^="blueprint-node-card-"]')];
+      const aiCard = cards.find((c) => !/人工门禁|本地脚本/.test(c.textContent || ''));
+      const id = aiCard?.getAttribute('data-testid');
+      return id ? '[data-testid="' + id + '"]' : null;
+      `
+    )
+    assert(firstAiCardSelector, 'No AI node card found on builtin blueprint')
+    await clickReal(cdp, firstAiCardSelector, { scrollIntoView: true })
+    await waitForSelector(cdp, '[data-testid="node-config-model-select"]')
+    const nodeSelectCheck = await evalJs(
+      cdp,
+      `
+      const sel = document.querySelector('[data-testid="node-config-model-select"]');
+      const values = [...sel.options].map((o) => o.value);
+      return {
+        totalOptions: values.length,
+        hasAgy: values.some((v) => v.startsWith('agy::')),
+        hasGrok: values.some((v) => v.startsWith('grok::')),
+        hasCursor: values.some((v) => v.startsWith('cursor::')),
+        hasCodex: values.some((v) => v.startsWith('codex::')),
+        hasKiro: values.some((v) => v.startsWith('kiro::'))
+      };
+      `
+    )
+    assert(
+      nodeSelectCheck.hasAgy && nodeSelectCheck.hasGrok && nodeSelectCheck.hasCursor,
+      `BlueprintNodeConfigForm missing installed CLIs: ${JSON.stringify(nodeSelectCheck)}`
+    )
+    assert(
+      !nodeSelectCheck.hasCodex && !nodeSelectCheck.hasKiro,
+      `BlueprintNodeConfigForm leaked uninstalled codex/kiro: ${JSON.stringify(nodeSelectCheck)}`
+    )
+    shots.push(await saveShot(cdp, '07-node-config-model-select-grok-cursor.png'))
+
     const rightmostCardSelector = await evalJs(
       cdp,
       `
@@ -449,13 +579,7 @@ async function main() {
       `
     )
     assert(rightmostCardSelector, 'No node cards found on builtin blueprint')
-    // Scroll canvas right if needed to click the rightmost card, then click it
-    await evalJs(
-      cdp,
-      `document.querySelector(${JSON.stringify(rightmostCardSelector)})?.scrollIntoView({ inline: 'center', block: 'nearest' })`
-    )
-    await sleep(200)
-    await clickReal(cdp, rightmostCardSelector)
+    await clickReal(cdp, rightmostCardSelector, { scrollIntoView: true })
     await waitForSelector(cdp, '[data-testid="blueprint-node-drawer"]')
     await sleep(550)
 
@@ -491,6 +615,17 @@ async function main() {
           leakedDragCount: topbarAudit.leakedDrag.length,
           builtinDevCount: builtinCheck.devCount,
           draftTitle: draftCheck.draftTitle,
+          soloPickerCheck: {
+            tabs: soloPickerCheck.tabs,
+            grokModels: soloPickerCheck.grokModels,
+            cursorModels: soloPickerCheck.cursorModels
+          },
+          draftPickerCheck: {
+            tabs: draftPickerCheck.tabs,
+            grokModels: draftPickerCheck.grokModels,
+            cursorModels: draftPickerCheck.cursorModels
+          },
+          nodeSelectCheck,
           clipCheck,
           consoleErrors: consoleErrors.length,
           ignoredExternalErrors: ignoredExternalErrors.length,

@@ -1,3 +1,9 @@
+import type { AutonomousOptionIntent } from '../../../../../shared/workflow/workflow-phase5b-types'
+import type {
+  DistillSourcePointer,
+  SoloThreadSnapshot,
+  SoloUnifiedThreadListItem
+} from '../../../../../shared/workflow/workflow-phase6d-types'
 import type {
   ApprovalPolicy,
   BlueprintNode,
@@ -93,10 +99,17 @@ export type WorkspaceDraftConfig = {
   stages: DraftStage[]
 }
 
+export type SoloComposeError = {
+  message: string
+  detail: string | null
+}
+
 export type PaneState = {
   paneId: PaneId
   runId: string | null
+  soloThreadId?: string | null
   draftSyncedFromRunId?: string | null
+  soloSendError?: SoloComposeError | null
   draft: WorkspaceDraftConfig
 }
 
@@ -106,6 +119,7 @@ export type LiveLogLine = {
   stream: 'stdout' | 'stderr' | 'structured'
   chunk: string
   createdAt: string
+  attemptSeq?: number
 }
 
 export type StageActivityItem = {
@@ -178,6 +192,10 @@ export type OrchestratorStoreData = {
   activePaneId: PaneId
   panes: Record<PaneId, PaneState>
   sessionFilter: SessionFilter
+  soloThreads: SoloUnifiedThreadListItem[]
+  soloThreadsLoading: boolean
+  soloSnapshotsByThreadId: Record<string, SoloThreadSnapshot>
+  soloLastSeqByThreadId: Record<string, number>
   runs: WorkflowRunListItem[]
   runsTotal: number
   runsLoading: boolean
@@ -320,8 +338,44 @@ export type OrchestratorStore = OrchestratorStoreData & {
   replyAutonomousQuestion: (
     runId: string,
     selectedOption: string | null,
-    freeText: string | null
+    freeText: string | null,
+    optionIntent?: AutonomousOptionIntent | null
   ) => Promise<boolean>
+  resumeAutonomousRun: (
+    runId: string,
+    override?: { cliId: WorkflowCliId; model: string | null; effort: WorkflowEffort }
+  ) => Promise<boolean>
+  continueAutonomousRun: (runId: string, message: string) => Promise<boolean>
+  retryAutonomousRun: (
+    runId: string,
+    override?: { cliId: WorkflowCliId; model: string | null; effort: WorkflowEffort }
+  ) => Promise<boolean>
+  refreshSoloThreads: () => Promise<void>
+  loadSoloThread: (threadId: string) => Promise<SoloThreadSnapshot | null>
+  selectSoloThreadInPane: (paneId: PaneId, threadId: string) => Promise<void>
+  sendSoloNativeMessage: (
+    paneId: PaneId,
+    message: string,
+    attachments?: DraftAttachment[],
+    opts?: {
+      fromLegacyRunId?: string | null
+      overrideModel?: { cliId: WorkflowCliId; model: string | null; effort: WorkflowEffort }
+    }
+  ) => Promise<boolean>
+  cancelSoloThreadTurn: (threadId: string) => Promise<boolean>
+  resolveSoloThreadApproval: (
+    threadId: string,
+    approvalId: string,
+    decision: 'allow_once' | 'reject_once' | 'cancel' | 'select_option',
+    optionId?: string
+  ) => Promise<boolean>
+  updateSoloThreadModel: (
+    threadId: string,
+    patch: { cliId: WorkflowCliId; model: string | null; effort: WorkflowEffort }
+  ) => Promise<boolean>
+  toggleSoloThreadPinned: (threadId: string, pinned: boolean) => Promise<boolean>
+  deleteSoloThread: (threadId: string) => Promise<boolean>
+  distillSoloSourceToBlueprint: (source: DistillSourcePointer) => Promise<boolean>
   saveAutonomousRunAsTemplate: (
     runId: string,
     name: string

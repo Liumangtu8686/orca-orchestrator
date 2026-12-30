@@ -14,8 +14,12 @@ import {
   toInitialNodeFormDraft,
   type BlueprintNodeFormDraft
 } from '../utils/blueprint-ai-planner'
+import {
+  normalizeEffortForModel,
+  resolveModelSupportedEfforts
+} from '../../../../../shared/workflow/workflow-effort'
 import { pickDefaultAiTarget } from '../utils/blueprint-distill'
-import { cliDisplayName } from './status-helpers'
+import { cliDisplayName, isInstalledRegisteredAiCli } from './status-helpers'
 
 type BlueprintNodeConfigFormProps = {
   blueprint: WorkflowBlueprint
@@ -28,11 +32,13 @@ type BlueprintNodeConfigFormProps = {
   onDeleteNode: () => void
 }
 
-const EFFORT_OPTIONS: { value: WorkflowEffort; label: string }[] = [
-  { value: 'low', label: '轻快' },
-  { value: 'medium', label: '均衡' },
-  { value: 'high', label: '高深度' }
-]
+const EFFORT_LABELS: Record<Exclude<WorkflowEffort, null>, string> = {
+  low: '轻快',
+  medium: '均衡',
+  high: '高深度',
+  xhigh: '超高',
+  max: '极高'
+}
 
 export function BlueprintNodeConfigForm({
   blueprint,
@@ -150,9 +156,7 @@ export function BlueprintNodeConfigForm({
     !currentCliEntry.installed
   )
   const installedFallbackTarget = useMemo(() => {
-    const installed = clis.filter(
-      (c) => c.adapterRegistered && c.installed && c.id !== 'shell' && c.id !== 'custom'
-    )
+    const installed = clis.filter(isInstalledRegisteredAiCli)
     if (installed.length === 0) {
       return null
     }
@@ -163,6 +167,15 @@ export function BlueprintNodeConfigForm({
     )
     return { ...target, mustDisableReadonly }
   }, [clis, draft.aiReadonly])
+
+  const supportedEffortLevels = useMemo<Exclude<WorkflowEffort, null>[]>(() => {
+    if (!currentCliEntry) {
+      return ['low', 'medium', 'high']
+    }
+    return resolveModelSupportedEfforts(currentCliEntry, draft.aiModel).filter(
+      (level): level is Exclude<WorkflowEffort, null> => level !== 'max'
+    )
+  }, [currentCliEntry, draft.aiModel])
 
   return (
     <div
@@ -221,7 +234,14 @@ export function BlueprintNodeConfigForm({
                 onChange={(e) => {
                   const found = modelChoices.find((c) => c.value === e.target.value)
                   if (found) {
-                    updateDraft({ aiCliId: found.cliId, aiModel: found.model }, true)
+                    const targetCli = clis.find((c) => c.id === found.cliId)
+                    const nextEffort = targetCli
+                      ? normalizeEffortForModel(targetCli, found.model, draft.aiEffort)
+                      : draft.aiEffort
+                    updateDraft(
+                      { aiCliId: found.cliId, aiModel: found.model, aiEffort: nextEffort },
+                      true
+                    )
                   }
                 }}
                 className="h-9 rounded-lg border border-white/[0.1] bg-[#0B0B0D] px-2.5 text-xs text-[#F4F4F5] focus:border-[#38BDF8]/60 focus:outline-none"
@@ -274,24 +294,38 @@ export function BlueprintNodeConfigForm({
 
             <div className="flex flex-col gap-1">
               <span className="text-xs text-[#A1A1AA]">思考深度</span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {EFFORT_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    data-testid={`node-config-effort-${opt.value}`}
-                    onClick={() => updateDraft({ aiEffort: opt.value }, true)}
-                    className={cn(
-                      'h-8 rounded-lg border text-xs font-medium transition-colors',
-                      draft.aiEffort === opt.value
-                        ? 'border-[#38BDF8]/60 bg-[#172836] text-[#7DD3FC]'
-                        : 'border-white/[0.08] bg-[#141416] text-[#A1A1AA] hover:text-[#F4F4F5]'
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              {supportedEffortLevels.length > 0 ? (
+                <div
+                  className={cn(
+                    'grid gap-1.5',
+                    supportedEffortLevels.length >= 4 ? 'grid-cols-4' : 'grid-cols-3'
+                  )}
+                >
+                  {supportedEffortLevels.map((level) => (
+                    <button
+                      key={level}
+                      type="button"
+                      data-testid={`node-config-effort-${level}`}
+                      onClick={() => updateDraft({ aiEffort: level }, true)}
+                      className={cn(
+                        'h-8 rounded-lg border text-xs font-medium transition-colors',
+                        draft.aiEffort === level
+                          ? 'border-[#38BDF8]/60 bg-[#172836] text-[#7DD3FC]'
+                          : 'border-white/[0.08] bg-[#141416] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                      )}
+                    >
+                      {EFFORT_LABELS[level]}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  data-testid="node-config-effort-fixed-hint"
+                  className="rounded-lg border border-white/[0.06] bg-[#141416] px-2.5 py-2 text-[11px] text-[#71717A]"
+                >
+                  当前所选模型自带预设思考深度，无需单独调整。
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#141416] px-3 py-2.5">

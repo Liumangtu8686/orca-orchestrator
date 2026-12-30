@@ -125,7 +125,7 @@ export function listRunsSummary(
       }
     }
     const waitingUserReply = run.state === 'WaitingUserReply'
-    const hasError = errorNodeCount > 0 || run.state === 'Failed' || run.state === 'Blocked'
+    const hasError = errorNodeCount > 0 || run.state === 'Failed'
     const needsAttention =
       waitingUserReply || waitingApprovalCount > 0 || errorNodeCount > 0 || pausedNodeCount > 0
     return {

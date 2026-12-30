@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type {
   NodeRuntimeRecord,
   WorkflowEventRecord,
@@ -180,13 +180,17 @@ describe('Workflow Orchestrator Store & Flows', () => {
       unsub: ReturnType<typeof vi.fn>
     }
   >
-  let callMock: ReturnType<typeof vi.fn>
+  let callMock: Mock<(method: WorkflowRpcMethod, params: Record<string, unknown>) => unknown>
 
   beforeEach(() => {
     activeStreams = new Map()
     callMock = vi.fn()
     const transport: WorkflowRpcTransport = {
-      call: (method: WorkflowRpcMethod, params: unknown) => callMock(method, params),
+      call: ((method: WorkflowRpcMethod, params: unknown) =>
+        callMock(
+          method,
+          params as Record<string, unknown>
+        )) as unknown as WorkflowRpcTransport['call'],
       subscribeEvents: async (params, handlers) => {
         const unsub = vi.fn(() => {
           activeStreams.delete(params.runId)

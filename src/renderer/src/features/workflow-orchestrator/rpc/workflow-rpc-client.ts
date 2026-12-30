@@ -29,6 +29,15 @@ export type WorkflowRpcTransport = {
     params: WorkflowEventsSubscribeInput,
     handlers: WorkflowEventSubscriptionHandlers
   ) => Promise<{ unsubscribe: () => void }>
+  /** Kept optional so older test doubles still typecheck. Live solo traffic uses agentSession.subscribe. */
+  subscribeSoloEvents?: (
+    params: { threadId: string; afterSeq?: number },
+    handlers: {
+      onEvent: (event: unknown) => void
+      onError: (error: unknown) => void
+      onClose: () => void
+    }
+  ) => Promise<{ unsubscribe: () => void }>
 }
 
 const LOCAL_TARGET: RuntimeClientTarget = { kind: 'local' }
@@ -149,8 +158,28 @@ export const workflowRpcClient = {
     activeTransport.call('workflow.chat.compactContext', params),
   replyAutonomous: (params: RpcSendParams<'workflow.autonomous.reply'>) =>
     activeTransport.call('workflow.autonomous.reply', params),
+  resumeAutonomous: (params: RpcSendParams<'workflow.autonomous.resume'>) =>
+    activeTransport.call('workflow.autonomous.resume', params),
+  retryAutonomous: (params: RpcSendParams<'workflow.autonomous.retry'>) =>
+    activeTransport.call('workflow.autonomous.retry', params),
   saveAutonomousAsTemplate: (params: RpcSendParams<'workflow.autonomous.saveAsTemplate'>) =>
     activeTransport.call('workflow.autonomous.saveAsTemplate', params),
+  listSoloThreads: (params: RpcSendParams<'workflow.solo.threads.list'> = {}) =>
+    activeTransport.call('workflow.solo.threads.list', params),
+  getSoloThread: (params: RpcSendParams<'workflow.solo.thread.get'>) =>
+    activeTransport.call('workflow.solo.thread.get', params),
+  ensureSoloSession: (params: RpcSendParams<'workflow.solo.session.ensure'>) =>
+    activeTransport.call('workflow.solo.session.ensure', params),
+  settleSoloThread: (params: RpcSendParams<'workflow.solo.thread.settle'>) =>
+    activeTransport.call('workflow.solo.thread.settle', params),
+  deleteSoloThread: (params: RpcSendParams<'workflow.solo.thread.delete'>) =>
+    activeTransport.call('workflow.solo.thread.delete', params),
+  setSoloThreadPinned: (params: RpcSendParams<'workflow.solo.thread.setPinned'>) =>
+    activeTransport.call('workflow.solo.thread.setPinned', params),
+  updateSoloThreadModel: (params: RpcSendParams<'workflow.solo.thread.updateModel'>) =>
+    activeTransport.call('workflow.solo.thread.updateModel', params),
+  distillSolo: (params: RpcSendParams<'workflow.solo.distill'>) =>
+    activeTransport.call('workflow.solo.distill', params),
   listBlueprintGroups: () => activeTransport.call('workflow.blueprintGroup.list', {}),
   createBlueprintGroup: (params: RpcSendParams<'workflow.blueprintGroup.create'>) =>
     activeTransport.call('workflow.blueprintGroup.create', params),

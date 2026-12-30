@@ -7,7 +7,10 @@ import type {
   WorkflowBlueprintDefinition
 } from '#shared/workflow/workflow-phase6a-types'
 import type { WorkflowMutationResult } from '#shared/workflow/workflow-types'
-import { formatFriendlyWorkflowError } from '#shared/workflow/workflow-error-copy'
+import {
+  formatFriendlyWorkflowError,
+  publicSoloErrorDetail
+} from '#shared/workflow/workflow-error-copy'
 import { BlueprintDefinitionSchema } from '#shared/workflow/workflow-blueprint-validation'
 import { normalizeWorkflowSessionSpec } from '#shared/workflow/workflow-validation'
 import { CliAdapterRegistry } from '../../adapters/cli-adapter-registry'
@@ -709,4 +712,25 @@ it('blocks deleting builtin blueprints and idempotently re-seeds missing builtin
     '用户自定义改名内置流'
   )
   expect(db.blueprints.getBlueprint(custom.blueprint.blueprintId)?.name).toBe('Phase6a example')
+})
+
+it('translates solo trust, setup, and bare Internal errors without leaking protocol text', () => {
+  const internal = formatFriendlyWorkflowError('Internal error', 'cursor')
+  expect(internal.message).toContain('内部出错')
+  expect(internal.message).not.toMatch(/\binternal\b/i)
+  expect(
+    formatFriendlyWorkflowError('Workspace Trust Required: D:\\scratch is not trusted', 'cursor')
+      .message
+  ).toContain('信任')
+  expect(formatFriendlyWorkflowError('still being set up', 'cursor').message).toContain(
+    '账号还在初始化'
+  )
+  expect(
+    formatFriendlyWorkflowError('ActionRequiredError: Your account is still being set up', 'cursor')
+      .message
+  ).toContain('账号')
+  expect(publicSoloErrorDetail('session_id=abc-123 raw')).toBe('session_id=已省略 raw')
+  expect(publicSoloErrorDetail('{"jsonrpc":"2.0","error":{"code":-32603}}')).toBe(
+    '原始协议数据已省略'
+  )
 })

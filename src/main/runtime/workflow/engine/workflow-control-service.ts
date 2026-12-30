@@ -1,5 +1,12 @@
 import { createWorkflowRun, startWorkflowRun } from './workflow-run-creation'
 import { WorkflowBlueprintService } from '../blueprint/blueprint-service'
+import type { WorkflowBlueprintDefinition } from '../../../../shared/workflow/workflow-phase6a-types'
+import type {
+  DistillSourcePointer,
+  DistillTurn,
+  SoloJournalTurnRecord,
+  SoloThreadSegmentRecord
+} from '../../../../shared/workflow/workflow-phase6d-types'
 import type {
   InjectionDeliveryMode,
   RunBoardEntry,
@@ -12,7 +19,6 @@ import type {
   WorkflowMutationHeader,
   WorkflowMutationResult,
   WorkflowNodeDetailResult,
-  WorkflowNodeSpec,
   WorkflowPlannerModelPref,
   WorkflowPlannerPrefsResult,
   WorkflowRunBoardResult,
@@ -68,9 +74,12 @@ import {
   getRunBoardSnapshot,
   updateBoardEntryAction
 } from './workflow-run-board'
+import { OrchestratorNativeSoloService } from '../solo/orchestrator-native-solo-service'
+import { distillSourceToBlueprintDefinition } from '../solo/transcript-adapter'
 
 export class WorkflowControlService {
   readonly blueprints: WorkflowBlueprintService
+  readonly solo: OrchestratorNativeSoloService
   private readonly radar: CliRadarService
   private readonly planner: WorkflowDraftPlanner
   readonly autonomous: AutonomousCoordinator
@@ -86,6 +95,9 @@ export class WorkflowControlService {
       (runId) => this.readSnapshot(runId),
       this.radar
     )
+    this.solo = new OrchestratorNativeSoloService(engine.db, {
+      runDataRoot: engine.sandbox.getRunDataRoot()
+    })
     this.planner = new WorkflowDraftPlanner(
       engine.adapters,
       this.radar,
@@ -151,10 +163,11 @@ export class WorkflowControlService {
     )
   }
 
-  async cancelRun(
-    params: { runId: string; idempotencyKey: string; reason?: string },
-    caller = 'local'
-  ): Promise<WorkflowMutationResult<{ cancelledNodes: string[] }>> {
+  private nodeKey(params: { runId: string; nodeId: string; idempotencyKey: string }): string {
+    return `${params.runId}:${params.nodeId}:${params.idempotencyKey}`
+  }
+
+  cancelRun(params: Parameters<typeof executeCancelRun>[1], caller = 'local') {
     return this.runIdempotent(
       caller,
       'workflow.run.cancel',
@@ -164,108 +177,51 @@ export class WorkflowControlService {
     )
   }
 
-  async approveNode(
-    params: WorkflowMutationHeader & { expectedManifestId?: string },
-    caller = 'local'
-  ): Promise<WorkflowMutationResult<{ approvedPhase: string }>> {
-    return this.runIdempotent(
-      caller,
-      'workflow.node.approve',
-      `${params.runId}:${params.nodeId}:${params.idempotencyKey}`,
-      params,
-      () => executeApproveNode(this.engine, params)
+  approveNode(params: Parameters<typeof executeApproveNode>[1], caller = 'local') {
+    return this.runIdempotent(caller, 'workflow.node.approve', this.nodeKey(params), params, () =>
+      executeApproveNode(this.engine, params)
     )
   }
 
-  async pauseNode(
-    params: WorkflowMutationHeader & { reason?: string },
-    caller = 'local'
-  ): Promise<WorkflowMutationResult<{ paused: boolean }>> {
-    return this.runIdempotent(
-      caller,
-      'workflow.node.pause',
-      `${params.runId}:${params.nodeId}:${params.idempotencyKey}`,
-      params,
-      () => executePauseNode(this.engine, params)
+  pauseNode(params: Parameters<typeof executePauseNode>[1], caller = 'local') {
+    return this.runIdempotent(caller, 'workflow.node.pause', this.nodeKey(params), params, () =>
+      executePauseNode(this.engine, params)
     )
   }
 
-  async resumeNode(
-    params: WorkflowMutationHeader & { acknowledgeUnverifiedWorkspace?: boolean },
-    caller = 'local'
-  ): Promise<WorkflowMutationResult<{ queued: boolean }>> {
-    return this.runIdempotent(
-      caller,
-      'workflow.node.resume',
-      `${params.runId}:${params.nodeId}:${params.idempotencyKey}`,
-      params,
-      () => executeResumeNode(this.engine, params)
+  resumeNode(params: Parameters<typeof executeResumeNode>[1], caller = 'local') {
+    return this.runIdempotent(caller, 'workflow.node.resume', this.nodeKey(params), params, () =>
+      executeResumeNode(this.engine, params)
     )
   }
 
-  async forceExecuteNode(
-    params: WorkflowMutationHeader & {
-      reason?: string
-      ignoreUpstreamErrors?: boolean
-      useAvailableUpstreamArtifacts?: boolean
-      resetDownstream?: boolean
-    },
-    caller = 'local'
-  ): Promise<WorkflowMutationResult<{ forced: boolean }>> {
+  forceExecuteNode(params: Parameters<typeof executeForceNode>[1], caller = 'local') {
     return this.runIdempotent(
       caller,
       'workflow.node.forceExecute',
-      `${params.runId}:${params.nodeId}:${params.idempotencyKey}`,
+      this.nodeKey(params),
       params,
       () => executeForceNode(this.engine, params)
     )
   }
 
-  async skipNode(
-    params: WorkflowMutationHeader & {
-      reason?: string
-      cancelIfRunning?: boolean
-      propagateToExclusiveDownstream?: boolean
-      cleanupSandbox?: boolean
-    },
-    caller = 'local'
-  ): Promise<WorkflowMutationResult<{ skippedNodes: string[] }>> {
-    return this.runIdempotent(
-      caller,
-      'workflow.node.skip',
-      `${params.runId}:${params.nodeId}:${params.idempotencyKey}`,
-      params,
-      () => executeSkipNode(this.engine, params)
+  skipNode(params: Parameters<typeof executeSkipNode>[1], caller = 'local') {
+    return this.runIdempotent(caller, 'workflow.node.skip', this.nodeKey(params), params, () =>
+      executeSkipNode(this.engine, params)
     )
   }
 
-  async retryNode(
-    params: WorkflowMutationHeader & {
-      abortIfRunning?: boolean
-      overridePrompt?: string
-      resetDownstream?: boolean
-    },
-    caller = 'local'
-  ): Promise<
-    WorkflowMutationResult<{ cleanedOldSandbox: boolean; queuedCleanupId: string | null }>
-  > {
-    return this.runIdempotent(
-      caller,
-      'workflow.node.retry',
-      `${params.runId}:${params.nodeId}:${params.idempotencyKey}`,
-      params,
-      () => executeRetryNode(this.engine, params)
+  retryNode(params: Parameters<typeof executeRetryNode>[1], caller = 'local') {
+    return this.runIdempotent(caller, 'workflow.node.retry', this.nodeKey(params), params, () =>
+      executeRetryNode(this.engine, params)
     )
   }
 
-  async updateNodeConfig(
-    params: UpdateNodeConfigParams,
-    caller = 'local'
-  ): Promise<WorkflowMutationResult<{ nodeSpec: WorkflowNodeSpec; effortAdjusted: boolean }>> {
+  updateNodeConfig(params: UpdateNodeConfigParams, caller = 'local') {
     return this.runIdempotent(
       caller,
       'workflow.node.updateConfig',
-      `${params.runId}:${params.nodeId}:${params.idempotencyKey}`,
+      this.nodeKey(params),
       params,
       () => executeUpdateNodeConfig(this.engine, this.radar, params)
     )
@@ -485,12 +441,7 @@ export class WorkflowControlService {
   }
 
   async replyAutonomous(
-    params: {
-      runId: string
-      idempotencyKey: string
-      selectedOption?: string | null
-      freeText?: string | null
-    },
+    params: Parameters<AutonomousCoordinator['replyToQuestion']>[0] & { idempotencyKey: string },
     caller = 'local'
   ): Promise<WorkflowMutationResult<{ resumed: boolean; stepIndex: number }>> {
     return this.runIdempotent(
@@ -500,6 +451,52 @@ export class WorkflowControlService {
       params,
       () => this.autonomous.replyToQuestion(params)
     )
+  }
+
+  async resumeAutonomous(
+    params: Parameters<AutonomousCoordinator['resumeFromPause']>[0] & { idempotencyKey: string },
+    caller = 'local'
+  ): Promise<WorkflowMutationResult<{ resumed: boolean; stepIndex: number }>> {
+    return this.runIdempotent(
+      caller,
+      'workflow.autonomous.resume',
+      `${params.runId}:${params.idempotencyKey}`,
+      params,
+      () => this.autonomous.resumeFromPause(params)
+    )
+  }
+
+  async retryAutonomous(
+    params: Parameters<AutonomousCoordinator['retryFromFailure']>[0] & { idempotencyKey: string },
+    caller = 'local'
+  ): Promise<WorkflowMutationResult<{ retried: boolean; stepIndex: number }>> {
+    return this.runIdempotent(
+      caller,
+      'workflow.autonomous.retry',
+      `${params.runId}:${params.idempotencyKey}`,
+      params,
+      () => this.autonomous.retryFromFailure(params)
+    )
+  }
+
+  async distillSolo(
+    params: {
+      source: DistillSourcePointer
+      groupId?: string
+    },
+    readNativeTurns?: (segment: SoloThreadSegmentRecord) => Promise<SoloJournalTurnRecord[]>
+  ): Promise<
+    WorkflowMutationResult<{ definition: WorkflowBlueprintDefinition; turns: DistillTurn[] }>
+  > {
+    const radarRes = await this.radar.listClis(false)
+    return distillSourceToBlueprintDefinition({
+      db: this.engine.db,
+      journalStore: this.solo.journalStore,
+      source: params.source,
+      clis: radarRes.clis,
+      groupId: params.groupId,
+      readNativeTurns
+    })
   }
 
   saveAutonomousAsTemplate(params: {

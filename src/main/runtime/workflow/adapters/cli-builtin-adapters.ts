@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import type { CliAdapter } from './cli-adapter-types'
 
 // Windows CreateProcess command-line hard cap is 32,767 UTF-16 code units; leave generous margin for flags & path.
-const MAX_WINDOWS_INLINE_PROMPT_CHARS = 24_000
+export const MAX_WINDOWS_INLINE_PROMPT_CHARS = 24_000
 
 function clampInlineArgForPlatform(promptText: string): string {
   if (process.platform !== 'win32' || promptText.length <= MAX_WINDOWS_INLINE_PROMPT_CHARS) {
@@ -12,7 +12,7 @@ function clampInlineArgForPlatform(promptText: string): string {
   return `${promptText.slice(0, MAX_WINDOWS_INLINE_PROMPT_CHARS - suffix.length)}${suffix}`
 }
 
-function normalizeExtraReadonlyDirs(cwd: string, dirs?: readonly string[]): string[] {
+export function normalizeExtraReadonlyDirs(cwd: string, dirs?: readonly string[]): string[] {
   if (!dirs || dirs.length === 0) {
     return []
   }
@@ -152,7 +152,11 @@ export function createCodexAdapter(): CliAdapter {
         if (evt.type === 'thread.started' && typeof evt.thread_id === 'string' && evt.thread_id) {
           return { isProtocolEvent: true, sessionId: evt.thread_id }
         }
-        if (evt.type === 'item.completed' && evt.item?.type === 'agent_message' && evt.item.text) {
+        if (
+          (evt.type === 'item.completed' || evt.type === 'item.updated') &&
+          evt.item?.type === 'agent_message' &&
+          evt.item.text
+        ) {
           return { isProtocolEvent: true, assistantText: evt.item.text }
         }
         if (evt.type === 'turn.completed' && evt.usage) {
@@ -275,7 +279,7 @@ export function createAgyAdapter(): CliAdapter {
                   response?: string
                   text?: string
                   content?: string
-                  denied_actions?: Array<{ action?: string; display_name?: string }>
+                  denied_actions?: { action?: string; display_name?: string }[]
                   usage?: {
                     input_tokens?: number
                     output_tokens?: number
@@ -444,120 +448,4 @@ export function createAgyAdapter(): CliAdapter {
   }
 }
 
-export function createKiroAdapter(): CliAdapter {
-  return {
-    id: 'kiro',
-    supportsReadonly: true,
-    supportsStructuredStream: true,
-    supportsNativeSession: true,
-    buildCommand(req) {
-      if (req.plannerMode) {
-        const args = [
-          'chat',
-          '--no-interactive',
-          '--output-format',
-          'stream-json',
-          '--trust-tools='
-        ]
-        if (req.model) {
-          args.push('--model', req.model)
-        }
-        if (req.effort && req.model !== 'auto') {
-          args.push('--effort', req.effort)
-        }
-        if (
-          process.platform === 'win32' &&
-          req.promptText.length > MAX_WINDOWS_INLINE_PROMPT_CHARS
-        ) {
-          return { command: 'kiro-cli', args, stdinText: req.promptText }
-        }
-        args.push(req.promptText)
-        return { command: 'kiro-cli', args }
-      }
-      const args = [
-        'chat',
-        '--no-interactive',
-        '--output-format',
-        'stream-json',
-        '--trust-workspace'
-      ]
-      if (req.mode === 'single_chat' && req.isFollowUpTurn && req.nativeSessionId) {
-        args.push('--resume-id', req.nativeSessionId)
-      }
-      const mcpDisabled = req.mcpPolicy === 'disabled'
-      if (mcpDisabled) {
-        if (req.workspacePolicy === 'none') {
-          args.push('--trust-tools=')
-        } else if (req.workspacePolicy === 'readonly_base') {
-          args.push('--trust-tools=fs_read')
-        } else {
-          // Trust local file/shell tools only; block external MCP tools.
-          args.push('--trust-tools=fs_read,fs_write,execute_bash')
-        }
-      } else if (req.workspacePolicy === 'readonly_base' || req.workspacePolicy === 'none') {
-        args.push('--trust-tools=fs_read')
-      } else {
-        args.push('--trust-all-tools')
-      }
-      if (req.model) {
-        args.push('--model', req.model)
-      }
-      // Verified on kiro-cli 3.2.1: `auto` reports no effort; other models accept `--effort` and gracefully warn if unsupported.
-      if (req.effort && req.model !== 'auto') {
-        args.push('--effort', req.effort)
-      }
-      if (process.platform === 'win32' && req.promptText.length > MAX_WINDOWS_INLINE_PROMPT_CHARS) {
-        return { command: 'kiro-cli', args, stdinText: req.promptText }
-      }
-      args.push(req.promptText)
-      return { command: 'kiro-cli', args }
-    },
-    parseLine(stream, line) {
-      if (stream !== 'stdout' || !line.startsWith('{')) {
-        return null
-      }
-      try {
-        const evt = JSON.parse(line) as {
-          sessionId?: string
-          data?: { sessionId?: string; text?: string }
-          usage?: {
-            inputTokens?: number
-            outputTokens?: number
-            input_tokens?: number
-            output_tokens?: number
-            cacheReadInputTokens?: number
-            cached_input_tokens?: number
-            contextWindow?: number
-            context_window?: number
-          }
-        }
-        const sessionId = evt.sessionId ?? evt.data?.sessionId
-        if (sessionId || evt.data?.text || evt.usage) {
-          const inTok = evt.usage?.inputTokens ?? evt.usage?.input_tokens
-          const outTok = evt.usage?.outputTokens ?? evt.usage?.output_tokens
-          const cachedTok = evt.usage?.cacheReadInputTokens ?? evt.usage?.cached_input_tokens
-          const ctxWin = evt.usage?.contextWindow ?? evt.usage?.context_window
-          return {
-            isProtocolEvent: true,
-            ...(sessionId ? { sessionId } : {}),
-            ...(evt.data?.text ? { assistantText: evt.data.text } : {}),
-            ...(evt.usage
-              ? {
-                  usage: {
-                    inputTokens: typeof inTok === 'number' ? inTok : null,
-                    outputTokens: typeof outTok === 'number' ? outTok : null,
-                    cachedInputTokens: typeof cachedTok === 'number' ? cachedTok : null,
-                    contextUsedTokens: typeof inTok === 'number' ? inTok : null,
-                    ...(typeof ctxWin === 'number' ? { contextWindowTokens: ctxWin } : {})
-                  }
-                }
-              : {})
-          }
-        }
-      } catch {
-        // Ignore malformed JSON
-      }
-      return null
-    }
-  }
-}
+export { createKiroAdapter } from './cli-grok-cursor-adapters'

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { ArrowLeft, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
@@ -60,6 +60,7 @@ type BlueprintWorkspaceHeaderProps = {
   onCancelAiPlan: () => void
   onDiscardPreview: () => void
   onApplyPreview: () => Promise<boolean>
+  overlayDismissNonce: number
 }
 
 export function BlueprintWorkspaceHeader({
@@ -80,12 +81,19 @@ export function BlueprintWorkspaceHeader({
   onPreviewAiAdjust,
   onCancelAiPlan,
   onDiscardPreview,
-  onApplyPreview
+  onApplyPreview,
+  overlayDismissNonce
 }: BlueprintWorkspaceHeaderProps): React.JSX.Element {
   const [renamingTitle, setRenamingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
   const [adjustPopoverOpen, setAdjustPopoverOpen] = useState(false)
   const [adjustPrompt, setAdjustPrompt] = useState('')
+
+  useEffect(() => {
+    if (overlayDismissNonce > 0) {
+      setAdjustPopoverOpen(false)
+    }
+  }, [overlayDismissNonce])
 
   const runPill = snapshot ? resolveRunStatusPill(snapshot, viewMode === 'run_history') : null
   const currentGroupValue = groups.some((g) => g.groupId === blueprint.groupId)
@@ -229,15 +237,17 @@ export function BlueprintWorkspaceHeader({
                 <span>{runPill.text}</span>
               </span>
             ) : null}
-            <button
-              type="button"
-              data-testid="blueprint-back-to-edit-btn"
-              onClick={onBackToEdit}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#141416] px-2.5 text-xs font-medium text-[#F4F4F5] transition-colors hover:bg-[#232327]"
-            >
-              <ArrowLeft size={12} aria-hidden />
-              <span>返回编排</span>
-            </button>
+            {viewMode === 'run_history' ? null : (
+              <button
+                type="button"
+                data-testid="blueprint-back-to-edit-btn"
+                onClick={onBackToEdit}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#141416] px-2.5 text-xs font-medium text-[#F4F4F5] transition-colors hover:bg-[#232327]"
+              >
+                <ArrowLeft size={12} aria-hidden />
+                <span>返回编排</span>
+              </button>
+            )}
           </>
         )}
       </div>

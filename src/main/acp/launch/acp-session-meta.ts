@@ -43,6 +43,7 @@ function withoutAntigravitySystemPrompt(
 export function acpSessionOpenFields(
   launch: {
     spec: Pick<AcpLaunchSpec, 'sessionMeta'>
+    agent?: string
     sessionMeta?: Readonly<Record<string, unknown>>
     resumeSessionMeta?: Readonly<Record<string, unknown>>
     sessionMetaOptional?: true
@@ -58,9 +59,11 @@ export function acpSessionOpenFields(
       ? launch.resumeSessionMeta
       : launch.sessionMeta
   const openResolvedMeta = resume ? withoutAntigravitySystemPrompt(resolvedMeta) : resolvedMeta
+  const grantDirs =
+    launch.agent !== 'grok' && !sessionMetaRefused && Boolean(launch.additionalDirectories?.length)
   return {
     ...acpSessionStartMeta(launch.spec, openResolvedMeta, launchMeta),
-    ...(!sessionMetaRefused && launch.additionalDirectories?.length
+    ...(grantDirs && launch.additionalDirectories
       ? { additionalDirectories: [...launch.additionalDirectories] }
       : {})
   }

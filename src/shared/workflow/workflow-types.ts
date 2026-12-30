@@ -9,7 +9,16 @@ import type { BlueprintRuntimeState } from './workflow-phase6a-types'
 export const WORKFLOW_SCHEMA_VERSION = '1.1.0' as const
 
 export type WorkflowMode = 'single_chat' | 'dag_workflow'
-export type WorkflowCliId = 'agy' | 'codex' | 'gemini' | 'claude' | 'kiro' | 'shell' | 'custom'
+export type WorkflowCliId =
+  | 'agy'
+  | 'codex'
+  | 'gemini'
+  | 'claude'
+  | 'kiro'
+  | 'cursor'
+  | 'grok'
+  | 'shell'
+  | 'custom'
 export type WorkflowEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null
 export type WorkflowNodeRole = 'executor' | 'reviewer' | 'aggregator'
 export type WorkspacePolicy = 'isolated_worktree' | 'readonly_base' | 'ephemeral_dir' | 'none'
@@ -30,6 +39,7 @@ export type WorkflowRunState =
   | 'Created'
   | 'Running'
   | 'WaitingUserReply'
+  | 'Paused'
   | 'Blocked'
   | 'Completed'
   | 'Failed'
@@ -72,6 +82,7 @@ export type WorkflowErrorCode =
   | 'CURSOR_EXPIRED'
   | 'RUNTIME_RESTART_INTERRUPTED'
   | 'SANDBOX_CORRUPTED'
+  | 'TURN_ALREADY_RUNNING'
   | 'INTERNAL_ERROR'
 
 export type ExpectedArtifactSpec = {
@@ -389,6 +400,8 @@ export type WorkflowMutationResult<T = Record<string, unknown>> =
       ok: false
       code: WorkflowErrorCode
       message: string
+      /** Raw cause for a collapsible detail. The headline stays in `message`. */
+      detail?: string | null
       retryable: boolean
       currentRevision?: number
       currentAttemptSeq?: number

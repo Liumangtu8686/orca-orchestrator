@@ -2,17 +2,18 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { AutonomousOptionIntent } from '../../../../shared/workflow/workflow-phase5b-types'
 import type {
   AutonomousRuntimeState,
+  WorkflowCliId,
+  WorkflowEffort,
   WorkflowEventRecord,
   WorkflowMutationResult,
   WorkflowRunRecord
 } from '../../../../shared/workflow/workflow-types'
-import { generateLowercaseId } from '../../../../shared/workflow/workflow-validation'
 import type { CliExecutionHandle } from '../adapters/cli-adapter-types'
 import type { CliRadarService } from '../adapters/cli-radar-service'
 import type { WorkflowEngine } from '../engine/workflow-engine'
-import { failMutation } from '../engine/workflow-interventions'
 import { resolveEffectivePlannerModel } from '../engine/workflow-planner-prefs'
 import { syncBoardMarkdownFile } from '../engine/workflow-run-board'
 import {
@@ -28,6 +29,11 @@ import {
   commitDecisionInTx,
   pauseForUserQuestionInTx
 } from './autonomous-step-committer'
+import {
+  executeAutonomousReply,
+  executeAutonomousResume,
+  executeAutonomousRetry
+} from './autonomous-reply-actions'
 import {
   parseAndSanitizeCoordinatorDecision,
   type SanitizedCoordinatorDecision
@@ -229,94 +235,42 @@ export class AutonomousCoordinator {
   async replyToQuestion(params: {
     runId: string
     selectedOption?: string | null
+    optionIntent?: AutonomousOptionIntent | null
     freeText?: string | null
   }): Promise<WorkflowMutationResult<{ resumed: boolean; stepIndex: number }>> {
-    const selectedOption = params.selectedOption?.trim() || null
-    const freeText = params.freeText?.trim() || null
-    if (!selectedOption && !freeText) {
-      return failMutation('SCHEMA_VALIDATION_FAILED', '请选择一个选项或输入你的补充要求。')
-    }
-
-    const emitted: WorkflowEventRecord[] = []
-    let repliedStepIndex = 0
-    const err = await this.engine.withRunLock(params.runId, () => {
-      const run = this.engine.db.getRun(params.runId)
-      if (!run) {
-        return failMutation('RUN_NOT_FOUND', `Run ${params.runId} not found`)
-      }
-      if (run.spec.orchestrationMode !== 'autonomous') {
-        return failMutation('INVALID_STATE_TRANSITION', '该会话不是全自动推进模式。')
-      }
-      const state = this.engine.db.getAutonomousState(params.runId)
-      if (!state || state.status !== 'waiting_user_reply' || !state.pendingQuestion) {
-        return failMutation('INVALID_STATE_TRANSITION', '当前没有等待你回复的确认项。')
-      }
-
-      const now = new Date().toISOString()
-      const questionStep = [...state.steps]
-        .reverse()
-        .find((s) => (s.kind === 'ask_user' || s.kind === 'breaker_pause') && !s.userReply)
-      if (questionStep) {
-        questionStep.userReply = { selectedOption, freeText, repliedAt: now }
-        questionStep.completedAt = now
-        repliedStepIndex = questionStep.stepIndex
-      } else {
-        repliedStepIndex = state.currentStepIndex
-      }
-
-      const replySummary = [selectedOption, freeText].filter(Boolean).join('；补充：')
-      const wasSafetyValve = state.pendingQuestion.breakerReason === 'safety_valve'
-      state.pendingQuestion = null
-      state.status = 'deciding'
-      state.consecutiveErrorCount = 0
-      state.consecutiveErrorSignature = null
-      state.consecutiveStagnantSteps = 0
-      if (wasSafetyValve) {
-        state.safetyValveLimit = state.currentStepIndex + this.safetyValveLimit
-      }
-      state.updatedAt = now
-
-      this.engine.db.transaction(() => {
-        this.engine.db.upsertAutonomousState(state)
-        this.engine.db.updateRunState(params.runId, 'Running', now)
-        this.engine.db.insertBoardEntry({
-          id: generateLowercaseId('brd'),
-          runId: params.runId,
-          kind: 'decision',
-          authorNodeId: null,
-          authorLabel: '你的决定',
-          content: replySummary.slice(0, 1000),
-          artifactPath: null,
-          artifactMime: null,
-          pinned: true,
-          createdAt: now
-        })
-        emitted.push(
-          this.engine.db.appendEvent(
-            params.runId,
-            'run.board_updated',
-            { count: this.engine.db.listBoardEntries(params.runId).length },
-            now
-          ),
-          this.engine.db.appendEvent(params.runId, 'run.lifecycle', { state: 'Running' }, now),
-          this.engine.db.appendEvent(
-            params.runId,
-            'autonomous.state_changed',
-            { status: 'deciding', currentStepIndex: state.currentStepIndex },
-            now
-          )
-        )
-      })
-      return null
+    return executeAutonomousReply({
+      engine: this.engine,
+      safetyValveLimit: this.safetyValveLimit,
+      wakeCoordinator: (id) => void this.runDecisionCycle(id),
+      params
     })
+  }
 
-    if (err) {
-      return err
-    }
-    this.engine.broadcastEvents(emitted)
-    await syncBoardMarkdownFile(this.engine.db, this.engine.sandbox.getRunDataRoot(), params.runId)
-    void this.runDecisionCycle(params.runId)
-    return { ok: true, data: { resumed: true, stepIndex: repliedStepIndex } }
+  async resumeFromPause(params: {
+    runId: string
+    cliId?: WorkflowCliId
+    model?: string | null
+    effort?: WorkflowEffort
+    followUp?: string | null
+  }): Promise<WorkflowMutationResult<{ resumed: boolean; stepIndex: number }>> {
+    return executeAutonomousResume({
+      engine: this.engine,
+      wakeCoordinator: (id) => void this.runDecisionCycle(id),
+      params
+    })
+  }
+
+  async retryFromFailure(params: {
+    runId: string
+    cliId?: WorkflowCliId
+    model?: string | null
+    effort?: WorkflowEffort
+  }): Promise<WorkflowMutationResult<{ retried: boolean; stepIndex: number }>> {
+    return executeAutonomousRetry({
+      engine: this.engine,
+      wakeCoordinator: (id) => void this.runDecisionCycle(id),
+      params
+    })
   }
 
   private async runDecisionCycle(runId: string): Promise<void> {
@@ -405,7 +359,7 @@ export class AutonomousCoordinator {
       const rawOutput = exit.fullAssistantText || exit.assistantSummary || exit.rawStdoutTail
       const latestWritableId = this.findLatestWritableDoneNodeId(latestRun)
       const parsed = parseAndSanitizeCoordinatorDecision(rawOutput, {
-        workspacePolicy: cfg?.workspacePolicy ?? 'none',
+        workspacePolicy: latestRun.repoPath ? (cfg?.workspacePolicy ?? 'none') : 'none',
         onlineClis: onlineAi,
         allClis: radarRes.clis,
         hasWritableUpstream: latestWritableId !== null,
@@ -544,6 +498,7 @@ export class AutonomousCoordinator {
           title: '下一步决策需要你确认',
           question: detail,
           options: ['重新尝试决策并继续推进', '基于当前成果直接结束'],
+          optionIntents: ['continue', 'cancel'],
           recommendedIndex: 0,
           breakerReason: null,
           createdAt: now

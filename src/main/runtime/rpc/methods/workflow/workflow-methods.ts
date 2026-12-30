@@ -35,6 +35,7 @@ import {
 } from '../../../../../shared/rpc-contract/workflow/workflow-params'
 import { defineMethod, defineStreamingMethod, type RpcContext } from '../../core'
 import { WORKFLOW_PHASE6A_METHODS } from './workflow-phase6a-methods'
+import { WORKFLOW_PHASE6D_METHODS } from './workflow-phase6d-methods'
 
 const LOCAL_ONLY_CALLERS = { phone: 'refused', teammate: 'refused' } as const
 
@@ -44,6 +45,7 @@ function callerTag(ctx: RpcContext): string {
 
 export const WORKFLOW_METHODS = [
   ...WORKFLOW_PHASE6A_METHODS,
+  ...WORKFLOW_PHASE6D_METHODS,
   defineMethod({
     name: 'workflow.run.create',
     permission: 'workspace',

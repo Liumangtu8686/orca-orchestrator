@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { migrateBlueprintSchema } from './workflow-db-blueprints'
+import { migrateSoloSchema } from './workflow-db-solo'
 import type { DatabaseSync } from 'node:sqlite'
 import type {
   NodeRuntimeRecord,
@@ -174,6 +175,7 @@ export function hashMutationPayload(payload: unknown): string {
 
 export function ensureWorkflowDbMigrations(db: DatabaseSync): void {
   migrateBlueprintSchema(db)
+  migrateSoloSchema(db)
   const nodeCols = db.prepare('PRAGMA table_info(workflow_nodes)').all() as { name: string }[]
   const nodeNames = new Set(nodeCols.map((c) => c.name))
   if (!nodeNames.has('input_tokens')) {

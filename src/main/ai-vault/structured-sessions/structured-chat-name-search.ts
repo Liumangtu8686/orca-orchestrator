@@ -23,6 +23,7 @@ export function historyRowsOfChatsNamed(query: string): AiVaultSearchNamedSessio
   }
   const named = store
     .listConversations()
+    .filter((chat) => chat.origin !== 'orchestrator')
     .filter((chat) => aiVaultTitleMatchesTerms(chat.conversationName ?? '', titleQuery.terms))
   // A chat without a provider transcript is indexed from its journal, under its own id.
   const rows: {

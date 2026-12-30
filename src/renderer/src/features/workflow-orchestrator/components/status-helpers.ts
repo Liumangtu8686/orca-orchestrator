@@ -1,4 +1,5 @@
 import type {
+  CliRadarEntry,
   NodeStatus,
   WorkflowCliId,
   WorkflowEffort,
@@ -85,20 +86,36 @@ export function nodeStatusDotClass(status: NodeStatus): string {
   }
 }
 
-export function runStateDotClass(state: WorkflowRunState, needsAttention: boolean): string {
-  if (state === 'Failed') {
+export function runStateDotClass(
+  state: WorkflowRunState | string,
+  needsAttention: boolean,
+  hasError = false
+): string {
+  if (hasError || state === 'Failed' || state === 'error' || state === 'interrupted') {
     return 'bg-[#EF4444]'
   }
-  if (needsAttention || state === 'Blocked' || state === 'WaitingUserReply') {
+  if (
+    needsAttention ||
+    state === 'Blocked' ||
+    state === 'WaitingUserReply' ||
+    state === 'waiting_approval'
+  ) {
     return 'orca-orch-vital-warn'
   }
-  if (state === 'Running') {
+  if (state === 'Paused' || state === 'paused') {
+    return 'bg-[#F59E0B]'
+  }
+  if (state === 'Running' || state === 'running' || state === 'connecting') {
     return 'orca-orch-vital-running'
   }
-  if (state === 'Completed') {
+  if (state === 'Completed' || state === 'idle') {
     return 'bg-[#10B981]'
   }
   return 'bg-[#52525B]'
+}
+
+export function isInstalledRegisteredAiCli(entry: CliRadarEntry): boolean {
+  return entry.adapterRegistered && entry.installed && entry.id !== 'shell' && entry.id !== 'custom'
 }
 
 export function cliDisplayName(cliId: WorkflowCliId | string): string {
@@ -109,6 +126,10 @@ export function cliDisplayName(cliId: WorkflowCliId | string): string {
       return 'agy'
     case 'kiro':
       return 'Kiro'
+    case 'grok':
+      return 'Grok'
+    case 'cursor':
+      return 'Cursor'
     case 'gemini':
       return 'Gemini'
     case 'claude':

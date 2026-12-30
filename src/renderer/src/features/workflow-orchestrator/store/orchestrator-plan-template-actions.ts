@@ -2,7 +2,6 @@ import type { StoreApi } from 'zustand'
 import type {
   WorkflowErrorCode,
   WorkflowPlannerModelPref,
-  WorkflowTemplateRecord,
   WorkflowTemplateStageSpec,
   WorkspacePolicy
 } from '../../../../../shared/workflow/workflow-types'
@@ -10,12 +9,7 @@ import { createIdempotencyKey, workflowRpcClient } from '../rpc/workflow-rpc-cli
 import { readCliQuotaHints } from '../utils/quota-hints'
 import { createDraftNode, summarizeDraftTrackForPlanner } from './orchestrator-draft-helpers'
 import { nextDraftDndId } from './orchestrator-stage-dnd'
-import type {
-  DraftStage,
-  OrchestratorNotice,
-  OrchestratorStore,
-  PaneId
-} from './orchestrator-types'
+import type { DraftStage, OrchestratorNotice, OrchestratorStore } from './orchestrator-types'
 
 type PlanTemplateActionDeps = {
   get: StoreApi<OrchestratorStore>['getState']

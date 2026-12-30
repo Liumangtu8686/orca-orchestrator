@@ -10,6 +10,7 @@ import type {
 import { generateLowercaseId } from '../../../../shared/workflow/workflow-validation'
 import type { WorkflowDb } from '../db/workflow-db'
 import { createInitialNodeRecord } from '../engine/workflow-graph-helpers'
+import { AUTONOMOUS_RESUME_DIRECTIVE } from './autonomous-follow-up'
 import type {
   SanitizedAutonomousTask,
   SanitizedCoordinatorDecision
@@ -54,6 +55,134 @@ export function pauseForUserQuestionInTx(
       )
     )
   })
+}
+
+export function commitAutonomousPausedInTx(
+  db: WorkflowDb,
+  run: WorkflowRunRecord,
+  state: AutonomousRuntimeState,
+  note: string,
+  now: string,
+  emitted: WorkflowEventRecord[]
+): void {
+  state.pendingQuestion = null
+  state.status = 'paused'
+  state.updatedAt = now
+  db.transaction(() => {
+    db.upsertAutonomousState(state)
+    db.updateRunState(run.runId, 'Paused', now)
+    if (note.trim()) {
+      db.insertBoardEntry({
+        id: generateLowercaseId('brd'),
+        runId: run.runId,
+        kind: 'decision',
+        authorNodeId: null,
+        authorLabel: '已暂停推进',
+        content: note.slice(0, 1000),
+        artifactPath: null,
+        artifactMime: null,
+        pinned: false,
+        createdAt: now
+      })
+    }
+    emitted.push(
+      db.appendEvent(run.runId, 'run.lifecycle', { state: 'Paused' }, now),
+      db.appendEvent(
+        run.runId,
+        'autonomous.state_changed',
+        { status: 'paused', currentStepIndex: state.currentStepIndex },
+        now
+      )
+    )
+  })
+}
+
+export function commitAutonomousCancelledInTx(
+  db: WorkflowDb,
+  run: WorkflowRunRecord,
+  state: AutonomousRuntimeState,
+  note: string,
+  now: string,
+  emitted: WorkflowEventRecord[]
+): void {
+  state.pendingQuestion = null
+  state.status = 'cancelled'
+  state.updatedAt = now
+  db.transaction(() => {
+    db.upsertAutonomousState(state)
+    db.updateRunState(run.runId, 'Cancelled', now)
+    if (note.trim()) {
+      db.insertBoardEntry({
+        id: generateLowercaseId('brd'),
+        runId: run.runId,
+        kind: 'decision',
+        authorNodeId: null,
+        authorLabel: '已结束本轮推进',
+        content: note.slice(0, 1000),
+        artifactPath: null,
+        artifactMime: null,
+        pinned: false,
+        createdAt: now
+      })
+    }
+    emitted.push(
+      db.appendEvent(run.runId, 'run.lifecycle', { state: 'Cancelled' }, now),
+      db.appendEvent(
+        run.runId,
+        'autonomous.state_changed',
+        { status: 'cancelled', currentStepIndex: state.currentStepIndex },
+        now
+      )
+    )
+  })
+}
+
+export function commitAutonomousResumeOrRetryInTx(args: {
+  db: WorkflowDb
+  run: WorkflowRunRecord
+  state: AutonomousRuntimeState
+  cliId?: WorkflowRunRecord['spec']['nodes'][number]['cliId']
+  model?: string | null
+  effort?: WorkflowRunRecord['spec']['nodes'][number]['effort']
+  clearFailure: boolean
+  now: string
+  emitted: WorkflowEventRecord[]
+}): number {
+  const { db, run, state, cliId, model, effort, clearFailure, now, emitted } = args
+  if (cliId && run.spec.autonomousConfig) {
+    run.spec.autonomousConfig = {
+      ...run.spec.autonomousConfig,
+      cliId,
+      model: model !== undefined ? model : run.spec.autonomousConfig.model,
+      effort: effort !== undefined ? effort : run.spec.autonomousConfig.effort
+    }
+    db.updateRunSpec(run.runId, run.spec, now)
+  }
+  state.status = 'deciding'
+  state.pendingQuestion = null
+  state.coordinatorDirective = clearFailure ? null : AUTONOMOUS_RESUME_DIRECTIVE
+  if (clearFailure) {
+    state.failureReason = null
+    state.consecutiveErrorCount = 0
+    state.consecutiveErrorSignature = null
+    state.consecutiveStagnantSteps = 0
+  }
+  state.updatedAt = now
+  const stepIndex = state.currentStepIndex
+  db.transaction(() => {
+    db.upsertAutonomousState(state)
+    db.updateRunState(run.runId, 'Running', now)
+    emitted.push(
+      db.appendEvent(run.runId, 'run.lifecycle', { state: 'Running' }, now),
+      db.appendEvent(
+        run.runId,
+        'autonomous.state_changed',
+        { status: 'deciding', currentStepIndex: stepIndex },
+        now
+      )
+    )
+  })
+  return stepIndex
 }
 
 export function commitAutonomousFailureInTx(
@@ -177,6 +306,7 @@ export function commitDecisionInTx(args: {
         title: decision.title,
         question: decision.question,
         options: decision.options,
+        optionIntents: decision.optionIntents,
         recommendedIndex: decision.recommendedIndex,
         breakerReason: null,
         createdAt: now

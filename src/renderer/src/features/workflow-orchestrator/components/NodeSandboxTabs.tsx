@@ -1,14 +1,41 @@
-import React, { useMemo, useState } from 'react'
-import { FileCode2, FileText, Loader2, Terminal } from 'lucide-react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { FileCode2, FileText, Loader2, ScrollText, Terminal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/class-names'
 import type { WorkflowNodeDetailResult } from '../../../../../shared/workflow/workflow-types'
 import { useWorkflowOrchestratorStore } from '../store/orchestrator-store'
 import type { LiveLogLine } from '../store/orchestrator-types'
+import { cleanStructuredStreamText } from '../../../../../shared/workflow/workflow-output-sanitizer'
+import { CommentMarkdownAsync } from '@/components/comment-markdown/comment-markdown-lazy'
 import { StructuredDiffViewer } from './StructuredDiffViewer'
 import { formatBytes } from './status-helpers'
 
-type InspectorTab = 'diff' | 'artifacts' | 'logs'
+type InspectorTab = 'output' | 'diff' | 'artifacts' | 'logs'
+
+export function nodeOutputText(detail: WorkflowNodeDetailResult | null): string {
+  const summary = cleanStructuredStreamText(detail?.manifest?.summary ?? '')
+  if (summary) {
+    return summary
+  }
+  const turns = detail?.chatTurns ?? []
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const text = cleanStructuredStreamText(turns[i]?.assistantSummary ?? '')
+    if (text) {
+      return text
+    }
+  }
+  return ''
+}
+
+function defaultInspectorTab(detail: WorkflowNodeDetailResult | null): InspectorTab {
+  if (detail?.diff.available && detail.diff.content.trim()) {
+    return 'diff'
+  }
+  if (nodeOutputText(detail)) {
+    return 'output'
+  }
+  return 'logs'
+}
 
 const MAX_RENDERED_LOG_ROWS = 250
 
@@ -25,10 +52,21 @@ export function NodeSandboxTabs({
   loading: boolean
   liveLogs: LiveLogLine[]
 }): React.JSX.Element {
-  const [tab, setTab] = useState<InspectorTab>('diff')
+  const [tab, setTab] = useState<InspectorTab>('output')
   const [selectedArtifact, setSelectedArtifact] = useState<string | null>(null)
   const [showAllLogs, setShowAllLogs] = useState(false)
   const loadNodeDetail = useWorkflowOrchestratorStore((s) => s.loadNodeDetail)
+  const pickedKey = useRef<string | null>(null)
+  const diffReady = Boolean(detail?.diff.available && detail.diff.content.trim())
+  const outputReady = Boolean(nodeOutputText(detail))
+  useEffect(() => {
+    const key = `${nodeId}:${diffReady ? 1 : 0}:${outputReady ? 1 : 0}`
+    if (pickedKey.current === key) {
+      return
+    }
+    pickedKey.current = key
+    setTab(defaultInspectorTab(detail))
+  }, [nodeId, detail, diffReady, outputReady])
 
   const { visibleLogs, hiddenLogCount } = useMemo(() => {
     const persistedEntries = detail?.logs.entries ?? []
@@ -68,6 +106,21 @@ export function NodeSandboxTabs({
       <div className="flex items-center gap-4 border-b border-white/[0.08]">
         <button
           type="button"
+          data-testid="spotlight-tab-output"
+          onClick={() => setTab('output')}
+          className={cn(
+            'inline-flex items-center gap-1.5 border-b-2 pb-2 text-xs font-medium transition-colors',
+            tab === 'output'
+              ? 'border-[#F4F4F5] text-[#F4F4F5]'
+              : 'border-transparent text-[#71717A] hover:text-[#D4D4D8]'
+          )}
+        >
+          <ScrollText className="size-3.5" />
+          产出正文
+        </button>
+        <button
+          type="button"
+          data-testid="spotlight-tab-diff"
           onClick={() => setTab('diff')}
           className={cn(
             'inline-flex items-center gap-1.5 border-b-2 pb-2 text-xs font-medium transition-colors',
@@ -112,6 +165,19 @@ export function NodeSandboxTabs({
           <Loader2 className="size-4 animate-spin" />
           <span>正在按需加载沙箱详情…</span>
         </div>
+      ) : tab === 'output' ? (
+        nodeOutputText(detail) ? (
+          <div
+            data-testid="spotlight-output-body"
+            className="orca-orch-markdown scrollbar-sleek max-h-[52vh] overflow-auto rounded-xl border border-white/[0.08] bg-[#0A0A0B] p-3 text-[13px] text-[#E4E4E7]"
+          >
+            <CommentMarkdownAsync content={nodeOutputText(detail)} />
+          </div>
+        ) : (
+          <p className="rounded-xl border border-dashed border-white/[0.1] px-3 py-6 text-center text-xs text-[#71717A]">
+            当前节点尚无产出正文
+          </p>
+        )
       ) : tab === 'diff' ? (
         <div className="space-y-2">
           <StructuredDiffViewer

@@ -159,13 +159,14 @@ async function spawnPreparedExecution(
 ): Promise<CliExecutionHandle> {
   const { engine, run, node, spec, executionId, isResumeSubTurn } = context
   const readonlyDirs: string[] = []
-  if (run.mode === 'dag_workflow') {
+  const grantExtraDirs = spec.cliId !== 'grok' && Boolean(run.repoPath)
+  if (grantExtraDirs && run.mode === 'dag_workflow') {
     const runDir = engine.sandbox.getRunDir(run.runId)
     if (runDir) {
       readonlyDirs.push(runDir)
     }
   }
-  if (run.repoPath && run.repoPath !== prep.execCwd) {
+  if (grantExtraDirs && run.repoPath && run.repoPath !== prep.execCwd) {
     readonlyDirs.push(run.repoPath)
   }
   const extraEnv = {
@@ -218,6 +219,7 @@ async function spawnPreparedExecution(
       engine.emitEphemeralLog(run.runId, {
         nodeId: node.nodeId,
         attemptId: node.attemptId,
+        attemptSeq: node.attemptSeq,
         executionId,
         stream,
         chunk

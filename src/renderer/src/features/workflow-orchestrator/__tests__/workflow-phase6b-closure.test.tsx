@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import React, { act } from 'react'
+import { act } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -41,7 +41,7 @@ const CLIS: CliRadarEntry[] = [
     primary: true,
     installed: false,
     online: false,
-    status: 'missing',
+    status: 'offline',
     command: 'codex',
     executable: null,
     version: null,
@@ -178,7 +178,7 @@ function setupTransport(initialBlueprints: WorkflowBlueprint[]): {
       }
       return { ok: true, data: {} }
     }) as WorkflowRpcTransport['call'],
-    subscribe: vi.fn(() => () => {})
+    subscribeEvents: async () => ({ unsubscribe: () => {} })
   }
   setWorkflowRpcTransport(transport)
   return { createdDefs, setPlannerCalls }

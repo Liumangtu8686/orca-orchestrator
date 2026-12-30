@@ -4,6 +4,16 @@ import type { RpcMethodCallers } from './rpc-method-callers'
 
 // Why: a call is admitted by name before its lazy method loads, so the declarations are read from here.
 export const DECLARED_RPC_CALLERS: Readonly<Record<string, RpcMethodCallers>> = {
+  'workspaceCleanup.applyRules': { phone: 'refused', teammate: 'refused' },
+  'workspaceCleanup.codexHistoryDiskUsage': { phone: 'refused', teammate: 'refused' },
+  'workspaceCleanup.deleteOldOrcaChats': { phone: 'refused', teammate: 'refused' },
+  'workspaceCleanup.getCachedScan': { phone: 'refused', teammate: 'refused' },
+  'workspaceCleanup.oldOrcaChats': { phone: 'refused', teammate: 'refused' },
+  'workspaceCleanup.orcaChatHistoryDiskUsage': { phone: 'refused', teammate: 'refused' },
+  'workspaceCleanup.preview': { phone: 'refused', teammate: 'refused' },
+  'workspaceCleanup.releaseCodexHistoryDiskUsage': { phone: 'refused', teammate: 'refused' },
+  'workspaceCleanup.report': { phone: 'refused', teammate: 'refused' },
+  'workspaceCleanup.reportUnsavedEditors': { phone: 'refused', teammate: 'refused' },
   'workspaceCleanup.runNow': { phone: 'refused', teammate: 'refused' },
   'workspaceCleanup.scan': { phone: 'refused', teammate: 'refused' },
   'workspaceCleanup.scanStream': { phone: 'refused', teammate: 'refused' },

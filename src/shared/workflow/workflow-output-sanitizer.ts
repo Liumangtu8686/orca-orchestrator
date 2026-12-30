@@ -1,25 +1,10 @@
-const PROTOCOL_EVENT_TYPES = new Set([
-  'init',
-  'step_update',
-  'result',
-  'status',
-  'tool_use',
-  'tool_result',
-  'ping',
-  'heartbeat',
-  'thread.started',
-  'turn.started',
-  'turn.completed',
-  'item.started',
-  'item.completed',
-  'runstarted',
-  'runcompleted',
-  'stepstarted',
-  'stepcompleted',
-  'content_block_delta',
-  'message_start',
-  'message_stop'
-])
+import {
+  asRecord,
+  extractTextFromJsonEvent,
+  isTruncatedProtocolFragment
+} from './workflow-stream-event-parser'
+
+export { isTruncatedProtocolFragment }
 
 const PREAMBLE_LINE_RE =
   /^(?:好的[，,。！!]?\s*)?(?:我(?:会|将|先|会先|先按|按|会按|接下来会|来|马上|正在)|接下来(?:我|我们)?(?:会|将|先)|先(?:按|看|检查|调研|确认|扫描|阅读|梳理|分析|排查)|让我(?:先|来)|正在(?:扫描|调研|检查|分析|读取|查看)|i(?:'ll| will) (?:start by|first|now|begin by|inspect|check|read)|let me (?:first|start by|check|inspect|read))/i
@@ -40,195 +25,10 @@ const BOLD_CONCLUSION_HEADING_RE = new RegExp(
 )
 
 const APPENDIX_HEADING_RE =
-  /^#{1,6}\s*(?:\d+[.、\s]*)?(?:附录|附注|参考|参考资料|相关文件|涉及文件|文件清单|变更文件|改动文件|备注|附表|明细清单|appendix|references?|files?\s+changed|changed\s+files|notes?)(?=$|[\s:：\-—（(【\[，,。])/i
+  /^#{1,6}\s*(?:\d+[.、\s]*)?(?:附录|附注|参考|参考资料|相关文件|涉及文件|文件清单|变更文件|改动文件|备注|附表|明细清单|appendix|references?|files?\s+changed|changed\s+files|notes?)(?=$|[\s:：\-—（(【[，,。])/i
 
 const INLINE_CONCLUSION_PREFIX_RE =
   /^(?:最终结论|核心结论|调研结论|总结|结论|核心发现|最终结果|建议)[:：]\s*/i
-
-const TRUNCATED_PROTOCOL_START_RE =
-  /^\{\s*"(?:event|type)"\s*:\s*"(?:init|step_update|result|status|tool_use|tool_result|ping|heartbeat|thread\.started|turn\.started|turn\.completed|item\.started|item\.completed|runStarted|runCompleted|stepStarted|stepCompleted)"|^\{\s*"(?:conversation_id|conversationId|thread_id|step_update|denied_actions|sessionId)"\s*:/i
-
-const TRUNCATED_PROTOCOL_TAIL_RE =
-  /"(?:conversation_id|conversationId|step_update|step_type|denied_actions|tool_info|cache_read_tokens|cached_input_tokens|thread_id|turn\.completed|item\.completed)"\s*[:}]|"init"\s*:\s*\{|(?:versation_id|p_update|p_type|ied_actions|ol_info|read_tokens|ead_id)"\s*:/i
-
-function extractStringFromParts(value: unknown): string {
-  if (typeof value === 'string') {
-    return value
-  }
-  if (!Array.isArray(value)) {
-    return ''
-  }
-  const pieces: string[] = []
-  for (const part of value) {
-    if (typeof part === 'string') {
-      pieces.push(part)
-    } else if (part && typeof part === 'object') {
-      const rec = part as Record<string, unknown>
-      if (typeof rec.text === 'string') {
-        pieces.push(rec.text)
-      } else if (typeof rec.content === 'string') {
-        pieces.push(rec.content)
-      }
-    }
-  }
-  return pieces.join('')
-}
-
-function asRecord(val: unknown): Record<string, unknown> | null {
-  return val && typeof val === 'object' && !Array.isArray(val)
-    ? (val as Record<string, unknown>)
-    : null
-}
-
-function isProtocolResultObject(
-  evt: Record<string, unknown>,
-  eventTag: string,
-  resultObj: Record<string, unknown>
-): boolean {
-  if (eventTag === 'result') {
-    return true
-  }
-  return (
-    'conversation_id' in evt ||
-    'conversationId' in evt ||
-    'conversation_id' in resultObj ||
-    'conversationId' in resultObj ||
-    'denied_actions' in resultObj
-  )
-}
-
-export function isTruncatedProtocolFragment(line: string): boolean {
-  if (TRUNCATED_PROTOCOL_START_RE.test(line)) {
-    return true
-  }
-  if (
-    !line.startsWith('{') &&
-    line.endsWith('}') &&
-    TRUNCATED_PROTOCOL_TAIL_RE.test(line) &&
-    (/^[",:\]}]/.test(line) || /^[a-z0-9_]+":/.test(line))
-  ) {
-    return true
-  }
-  return false
-}
-
-function extractTextFromJsonEvent(evt: Record<string, unknown>): {
-  isProtocol: boolean
-  text: string | null
-  deniedNames: string[]
-  toolError: string | null
-} {
-  const deniedNames: string[] = []
-  let toolError: string | null = null
-
-  const eventTag =
-    typeof evt.event === 'string'
-      ? evt.event.toLowerCase()
-      : typeof evt.type === 'string'
-        ? evt.type.toLowerCase()
-        : ''
-  const hasKnownEventTag = PROTOCOL_EVENT_TYPES.has(eventTag)
-  const stepUpdate = asRecord(evt.step_update)
-  const resultObj = asRecord(evt.result)
-  const itemObj = asRecord(evt.item)
-  const dataObj = asRecord(evt.data)
-  const hasConvMeta =
-    ('conversation_id' in evt || 'conversationId' in evt || 'thread_id' in evt) &&
-    ('event' in evt ||
-      'type' in evt ||
-      'init' in evt ||
-      'result' in evt ||
-      'step_update' in evt ||
-      'usage' in evt ||
-      'denied_actions' in evt)
-  const hasKiroEnvelope =
-    ('sessionId' in evt || 'session_id' in evt) &&
-    Boolean(dataObj || asRecord(evt.usage) || typeof evt.type === 'string')
-
-  // agy result event: {"event":"result","result":{"response":"...","denied_actions":[...]}}
-  if (resultObj && isProtocolResultObject(evt, eventTag, resultObj)) {
-    if (Array.isArray(resultObj.denied_actions)) {
-      for (const item of resultObj.denied_actions) {
-        const rec = asRecord(item)
-        const label =
-          (typeof rec?.display_name === 'string' && rec.display_name) ||
-          (typeof rec?.action === 'string' && rec.action) ||
-          ''
-        if (label && !deniedNames.includes(label)) {
-          deniedNames.push(label)
-        }
-      }
-    }
-    const resp =
-      extractStringFromParts(resultObj.response) ||
-      extractStringFromParts(resultObj.text) ||
-      extractStringFromParts(resultObj.content)
-    return { isProtocol: true, text: resp.trim() || null, deniedNames, toolError }
-  }
-
-  // agy step_update event (requires explicit event tag or agy envelope metadata)
-  if (
-    stepUpdate &&
-    (eventTag === 'step_update' ||
-      (typeof stepUpdate.step_type === 'string' &&
-        ('conversation_id' in stepUpdate ||
-          'conversation_id' in evt ||
-          'step_index' in stepUpdate)))
-  ) {
-    const stepType = typeof stepUpdate.step_type === 'string' ? stepUpdate.step_type : ''
-    const toolInfo = asRecord(stepUpdate.tool_info)
-    const errObj = asRecord(toolInfo?.error)
-    if (typeof errObj?.message === 'string' && errObj.message.trim()) {
-      toolError = errObj.message.trim()
-    }
-    if (stepType === 'agent_response' || stepType === 'assistant' || stepType === 'message') {
-      const msgObj = asRecord(stepUpdate.message)
-      const text =
-        extractStringFromParts(stepUpdate.response) ||
-        extractStringFromParts(stepUpdate.text) ||
-        extractStringFromParts(stepUpdate.content) ||
-        extractStringFromParts(msgObj?.content) ||
-        extractStringFromParts(msgObj?.text)
-      return { isProtocol: true, text: text.trim() || null, deniedNames, toolError }
-    }
-    return { isProtocol: true, text: null, deniedNames, toolError }
-  }
-
-  // codex item.completed / item.started event (requires explicit codex item event tag)
-  if (
-    itemObj &&
-    typeof itemObj.type === 'string' &&
-    (eventTag === 'item.completed' || eventTag === 'item.started')
-  ) {
-    if (itemObj.type === 'agent_message' || itemObj.type === 'message') {
-      const text = extractStringFromParts(itemObj.text) || extractStringFromParts(itemObj.content)
-      return { isProtocol: true, text: text.trim() || null, deniedNames, toolError }
-    }
-    return { isProtocol: true, text: null, deniedNames, toolError }
-  }
-
-  // kiro envelope: only treat data as protocol when accompanied by session/event metadata
-  if (dataObj && (hasKiroEnvelope || hasKnownEventTag)) {
-    const text = extractStringFromParts(dataObj.text) || extractStringFromParts(dataObj.content)
-    return { isProtocol: true, text: text.trim() || null, deniedNames, toolError }
-  }
-
-  const isProtocol = hasKnownEventTag || hasConvMeta || hasKiroEnvelope || 'denied_actions' in evt
-  if (!isProtocol) {
-    return { isProtocol: false, text: null, deniedNames, toolError }
-  }
-
-  const msgObj = asRecord(evt.message)
-  const flatText =
-    (typeof evt.result === 'string' ? evt.result : '') ||
-    (typeof evt.response === 'string' ? evt.response : '') ||
-    (typeof evt.delta === 'string' ? evt.delta : '') ||
-    extractStringFromParts(evt.text) ||
-    extractStringFromParts(evt.content) ||
-    extractStringFromParts(msgObj?.content)
-
-  return { isProtocol: true, text: flatText.trim() || null, deniedNames, toolError }
-}
 
 function matchCodeFenceToggle(
   trimmedLine: string,
@@ -521,7 +321,7 @@ export function extractFinalConclusionPreview(raw: string, maxChars = 220): stri
     }
   }
 
-  const lastPlain = stripMarkdownNoise(candidates[candidates.length - 1])
+  const lastPlain = stripMarkdownNoise(candidates.at(-1) ?? '')
   return truncateClean(lastPlain || stripMarkdownNoise(cleaned), maxChars)
 }
 

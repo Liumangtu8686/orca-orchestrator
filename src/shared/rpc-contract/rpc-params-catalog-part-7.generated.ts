@@ -2,7 +2,15 @@
 // run `pnpm run generate:rpc-params-catalog`.
 import type { z } from 'zod'
 import { WorktreeReleaseBotHome } from './bots-lifecycle-params'
-import { WorkspaceCleanupRunNowParams } from './workspace-cleanup/workspace-cleanup-runner-params'
+import {
+  WorkspaceCleanupApplyRulesParams,
+  WorkspaceCleanupCodexHistoryDiskUsageParams,
+  WorkspaceCleanupDeleteOldOrcaChatsParams,
+  WorkspaceCleanupPreviewParams,
+  WorkspaceCleanupReleaseCodexHistoryDiskUsageParams,
+  WorkspaceCleanupReportUnsavedEditorsParams,
+  WorkspaceCleanupRunNowParams
+} from './workspace-cleanup/workspace-cleanup-runner-params'
 import { WorkspaceCleanupScanParams } from './workspace-cleanup/workspace-cleanup-scan-params'
 import {
   WorkspaceSpaceAnalysisPageParams,
@@ -44,6 +52,17 @@ import { WorktreeAdoptProvisionedRoot } from './workspaces/worktree-provisioned-
 // matches the dispatcher. Clients must import it for types only — parsing a params
 // schema client-side runs the coercing transforms and rewrites the wire bytes.
 export const RPC_PARAMS_BY_METHOD = {
+  'workspaceCleanup.applyRules': WorkspaceCleanupApplyRulesParams,
+  'workspaceCleanup.codexHistoryDiskUsage': WorkspaceCleanupCodexHistoryDiskUsageParams,
+  'workspaceCleanup.deleteOldOrcaChats': WorkspaceCleanupDeleteOldOrcaChatsParams,
+  'workspaceCleanup.getCachedScan': null,
+  'workspaceCleanup.oldOrcaChats': null,
+  'workspaceCleanup.orcaChatHistoryDiskUsage': null,
+  'workspaceCleanup.preview': WorkspaceCleanupPreviewParams,
+  'workspaceCleanup.releaseCodexHistoryDiskUsage':
+    WorkspaceCleanupReleaseCodexHistoryDiskUsageParams,
+  'workspaceCleanup.report': null,
+  'workspaceCleanup.reportUnsavedEditors': WorkspaceCleanupReportUnsavedEditorsParams,
   'workspaceCleanup.runNow': WorkspaceCleanupRunNowParams,
   'workspaceCleanup.scan': WorkspaceCleanupScanParams,
   'workspaceCleanup.scanStream': WorkspaceCleanupScanParams,

@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
-import React, { act } from 'react'
+import { act } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  WorkflowNodeDetailResult,
   WorkflowRunListItem,
-  WorkflowRunSnapshot,
-  WorkflowTemplateRecord
+  WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
 import { AutonomousTimelineStage } from '../components/AutonomousTimelineStage'
+import { SpotlightCommandModal } from '../components/SpotlightCommandModal'
 import { DagDispatchStage } from '../components/DagDispatchStage'
 import { DagRoundSection } from '../components/DagRoundSection'
 import { SessionSidebar } from '../components/SessionSidebar'
@@ -410,44 +411,29 @@ describe('Phase 5B UI: Autonomous mode toggle, confirmation card, save-as-templa
     })
   })
 
-  it('saves finished autonomous run via 存为常用流程 and loads it into 先出方案 via 去微调', async () => {
-    const saveCalls: unknown[] = []
-    const savedTemplate: WorkflowTemplateRecord = {
-      templateId: 'tpl_saved01',
-      name: '登录重构常用流',
-      description: '1 阶段常用流程',
-      mode: 'dag_workflow',
-      isBuiltin: false,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      stages: [
-        {
-          edgeTransferMode: 'summary_diff',
-          nodes: [
-            {
-              title: '调研项目结构',
-              cliId: 'codex',
-              model: 'gpt-6-luna',
-              effort: 'low',
-              role: 'reviewer',
-              prompt: '检查目录结构',
-              workspacePolicy: 'isolated_worktree',
-              approvalPolicy: 'auto'
-            }
-          ]
-        }
-      ]
-    }
+  it('continues a finished autonomous run from the follow-up bar by click and Enter', async () => {
+    const resumeCalls: unknown[] = []
+    let rejectResume = false
     const transport: WorkflowRpcTransport = {
       call: vi.fn(async (method, params) => {
-        if (method === 'workflow.autonomous.saveAsTemplate') {
-          saveCalls.push(params)
-          return { ok: true, data: { template: savedTemplate } } as never
+        if (method === 'workflow.autonomous.resume') {
+          resumeCalls.push(params)
+          if (rejectResume) {
+            return {
+              ok: false,
+              message: '主控续跑被拒绝',
+              code: 'INVALID_STATE_TRANSITION'
+            } as never
+          }
+          return { ok: true, data: { resumed: true } } as never
         }
-        if (method === 'workflow.template.list') {
-          return { templates: [savedTemplate] } as never
+        if (method === 'workflow.run.list') {
+          return { runs: [], total: 0, limit: 100, offset: 0 } as never
         }
-        return { ok: true, data: {} } as never
+        if (method === 'workflow.solo.threads.list') {
+          return { threads: [] } as never
+        }
+        return null as never
       }),
       subscribeEvents: vi.fn(async () => ({ unsubscribe: () => {} }))
     }
@@ -456,26 +442,155 @@ describe('Phase 5B UI: Autonomous mode toggle, confirmation card, save-as-templa
     const doneSnap = makeAutonomousSnapshot('run_auto_done1', 'Completed', 1)
     render(<AutonomousTimelineStage paneId="primary" snapshot={doneSnap} />)
 
-    // Real diff exists (changedFileCount = 1) -> apply banner visible!
     expect(screen.getByTestId('open-apply-result-btn')).toBeTruthy()
+    expect(screen.queryByTestId('autonomous-save-template-btn')).toBeNull()
+    expect(screen.getByPlaceholderText('继续补充需求、修改结果，或开始下一阶段...')).toBeTruthy()
 
-    fireEvent.click(screen.getByTestId('autonomous-save-template-btn'))
-    fireEvent.change(screen.getByTestId('autonomous-save-template-input'), {
-      target: { value: '登录重构常用流' }
-    })
-    fireEvent.click(screen.getByTestId('autonomous-save-template-submit'))
+    const input = screen.getByTestId('autonomous-followup-input')
+    fireEvent.change(input, { target: { value: '再补一轮验收' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true })
+    expect(resumeCalls).toHaveLength(0)
 
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 13 })
     await waitFor(() => {
-      expect(saveCalls).toEqual([{ runId: 'run_auto_done1', name: '登录重构常用流' }])
+      expect(resumeCalls).toHaveLength(1)
     })
-    expect(screen.getByTestId('autonomous-template-saved-bar')).toBeTruthy()
+    expect(resumeCalls[0]).toMatchObject({ runId: 'run_auto_done1', followUp: '再补一轮验收' })
+    expect((input as HTMLTextAreaElement).value).toBe('')
 
-    fireEvent.click(screen.getByTestId('autonomous-finetune-template-btn'))
-    const draft = useWorkflowOrchestratorStore.getState().panes.primary.draft
-    expect(useWorkflowOrchestratorStore.getState().panes.primary.runId).toBeNull()
-    expect(draft.orchestrationMode).toBe('plan')
-    expect(draft.stages).toHaveLength(1)
-    expect(draft.stages[0].nodes[0].title).toBe('调研项目结构')
+    fireEvent.change(input, { target: { value: '点击也要发出去' } })
+    fireEvent.click(screen.getByTestId('autonomous-followup-send'))
+    await waitFor(() => {
+      expect(resumeCalls).toHaveLength(2)
+    })
+    expect(resumeCalls[1]).toMatchObject({ runId: 'run_auto_done1', followUp: '点击也要发出去' })
+    expect((input as HTMLTextAreaElement).value).toBe('')
+
+    rejectResume = true
+    fireEvent.change(input, { target: { value: '这次会失败' } })
+    fireEvent.click(screen.getByTestId('autonomous-followup-send'))
+    await waitFor(() => {
+      expect(screen.getByTestId('autonomous-followup-error').textContent).toContain('发送失败')
+    })
+    expect((input as HTMLTextAreaElement).value).toBe('这次会失败')
+    expect(useWorkflowOrchestratorStore.getState().notice?.text).toContain('主控续跑被拒绝')
+  })
+
+  it('reads autonomous step output in a detail modal without the inject form', () => {
+    const doneSnap = makeAutonomousSnapshot('run_reader_1', 'Completed', 0)
+    const node = doneSnap.nodes[0]
+    if (!node) {
+      throw new Error('missing node')
+    }
+    const detail: WorkflowNodeDetailResult = {
+      runId: doneSnap.run.runId,
+      nodeId: node.nodeId,
+      node,
+      manifest: {
+        manifestId: 'man_reader',
+        runId: doneSnap.run.runId,
+        nodeId: node.nodeId,
+        attemptSeq: 1,
+        baseCommitSha: null,
+        summary: '方案正文：先改 AuthService，再补竞态测试。',
+        changedFiles: [],
+        patchFilePath: null,
+        patchTruncated: false,
+        patchBytes: 0,
+        artifacts: [],
+        superseded: false,
+        createdAt: '2026-01-01T00:00:00.000Z'
+      },
+      diff: {
+        available: false,
+        totalBytes: 0,
+        offsetBytes: 0,
+        limitBytes: 65_536,
+        content: '',
+        hasMore: false
+      },
+      artifactPreviews: [],
+      logs: { total: 0, offset: 0, limit: 100, hasMore: false, entries: [] },
+      chatTurns: [],
+      blueprintAttempts: []
+    }
+    const key = `${doneSnap.run.runId}::${node.nodeId}`
+    act(() => {
+      useWorkflowOrchestratorStore.setState({
+        inspectorTarget: { runId: doneSnap.run.runId, nodeId: node.nodeId },
+        snapshotsByRunId: {
+          [doneSnap.run.runId]: {
+            snapshot: doneSnap,
+            lastSeq: doneSnap.latestSeq,
+            liveLogsByNode: {},
+            activities: []
+          }
+        },
+        nodeDetailsByKey: { [key]: detail }
+      })
+    })
+
+    render(<SpotlightCommandModal />)
+    expect(screen.getByTestId('spotlight-reader-meta').textContent).toContain('调研项目结构')
+    expect(screen.getByTestId('spotlight-output-body').textContent).toContain(
+      '方案正文：先改 AuthService'
+    )
+    expect(screen.queryByText('当前节点尚无代码 Diff 输出')).toBeNull()
+    expect(screen.queryByTestId('spotlight-inject-input')).toBeNull()
+    expect(screen.queryByText('注入并继续')).toBeNull()
+    expect(screen.queryByText('回合边界续跑')).toBeNull()
+    expect(screen.queryByTestId('spotlight-retry-btn')).toBeNull()
+
+    const diffText = [
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new'
+    ].join('\n')
+    act(() => {
+      useWorkflowOrchestratorStore.setState({
+        nodeDetailsByKey: {
+          [key]: {
+            ...detail,
+            diff: {
+              available: true,
+              totalBytes: diffText.length,
+              offsetBytes: 0,
+              limitBytes: 65_536,
+              content: diffText,
+              hasMore: false
+            }
+          }
+        }
+      })
+    })
+    expect(screen.queryByTestId('spotlight-output-body')).toBeNull()
+    expect(screen.queryByText('当前节点尚无代码 Diff 输出')).toBeNull()
+    expect(screen.getByText('a.ts')).toBeTruthy()
+
+    act(() => {
+      const current = useWorkflowOrchestratorStore.getState().snapshotsByRunId[doneSnap.run.runId]
+      if (!current) {
+        return
+      }
+      useWorkflowOrchestratorStore.setState({
+        snapshotsByRunId: {
+          [doneSnap.run.runId]: {
+            ...current,
+            snapshot: {
+              ...current.snapshot,
+              nodes: current.snapshot.nodes.map((item) =>
+                item.nodeId === node.nodeId ? { ...item, status: 'Error' } : item
+              )
+            }
+          }
+        }
+      })
+    })
+    expect(screen.getByTestId('spotlight-retry-btn').textContent).toContain('销毁重跑')
+    expect(screen.queryByTestId('spotlight-inject-input')).toBeNull()
   })
 
   it('renders clean final conclusion preview on completed autonomous cards instead of opening preamble or agy JSONL headers', () => {

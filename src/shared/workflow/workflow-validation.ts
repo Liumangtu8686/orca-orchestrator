@@ -43,6 +43,10 @@ export function generateLowercaseId(
     | 'cln'
     | 'brd'
     | 'cmp'
+    | 'solo'
+    | 'trn'
+    | 'apr'
+    | 'fb'
     | 'group'
     | 'blueprint'
 ): string {

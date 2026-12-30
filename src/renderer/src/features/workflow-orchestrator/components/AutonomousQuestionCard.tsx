@@ -2,12 +2,63 @@ import React, { useEffect, useState } from 'react'
 import { Check, HelpCircle } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { CommentMarkdownAsync } from '@/components/comment-markdown/comment-markdown-lazy'
-import type { AutonomousAskUserPrompt } from '../../../../../shared/workflow/workflow-types'
+import type {
+  AutonomousAskUserPrompt,
+  AutonomousOptionIntent
+} from '../../../../../shared/workflow/workflow-phase5b-types'
+
+const NEGATED_STOP_LABEL_RE = /(?:不要|别|勿|不可)(?:暂停|结束|取消|终止|放弃)/
+const PAUSE_LABEL_RE =
+  /^(?:先暂停|继续暂停|暂停(?:当前)?(?:推进|任务)?|稍后再试|暂不继续|暂时挂起|pause\b)/i
+const CANCEL_LABEL_RE =
+  /^(?:基于当前成果直接结束|结束本轮|不再继续|取消(?:当前)?(?:推进|任务)?|终止(?:当前)?(?:推进|任务)?|直接结束|放弃|cancel\b|abort\b)/i
+
+function resolveTypedIntent(text: string): AutonomousOptionIntent {
+  const opt = text.trim()
+  if (!opt || NEGATED_STOP_LABEL_RE.test(opt)) {
+    return 'continue'
+  }
+  if (PAUSE_LABEL_RE.test(opt)) {
+    return 'pause'
+  }
+  if (CANCEL_LABEL_RE.test(opt)) {
+    return 'cancel'
+  }
+  return 'continue'
+}
+
+function resolveSelectedIntent(
+  prompt: AutonomousAskUserPrompt,
+  selectedIdx: number | null
+): AutonomousOptionIntent {
+  if (selectedIdx === null) {
+    return 'continue'
+  }
+  const explicit = prompt.optionIntents?.[selectedIdx]
+  if (explicit === 'pause' || explicit === 'cancel' || explicit === 'continue') {
+    return explicit
+  }
+  const opt = prompt.options[selectedIdx]?.trim() ?? ''
+  if (!opt || NEGATED_STOP_LABEL_RE.test(opt)) {
+    return 'continue'
+  }
+  if (PAUSE_LABEL_RE.test(opt)) {
+    return 'pause'
+  }
+  if (CANCEL_LABEL_RE.test(opt)) {
+    return 'cancel'
+  }
+  return 'continue'
+}
 
 type AutonomousQuestionCardProps = {
   prompt: AutonomousAskUserPrompt
   submitting: boolean
-  onSubmit: (selectedOption: string | null, freeText: string | null) => Promise<boolean>
+  onSubmit: (
+    selectedOption: string | null,
+    freeText: string | null,
+    optionIntent?: AutonomousOptionIntent | null
+  ) => Promise<boolean>
 }
 
 export function AutonomousQuestionCard({
@@ -22,21 +73,46 @@ export function AutonomousQuestionCard({
   const [selectedIdx, setSelectedIdx] = useState<number | null>(
     prompt.options.length > 0 ? defaultIdx : null
   )
+  const [userPicked, setUserPicked] = useState(false)
   const [freeText, setFreeText] = useState('')
 
   useEffect(() => {
     setSelectedIdx(prompt.options.length > 0 ? defaultIdx : null)
+    setUserPicked(false)
     setFreeText('')
   }, [prompt.stepIndex, prompt.createdAt, defaultIdx, prompt.options.length])
 
   const selectedOption = selectedIdx !== null ? (prompt.options[selectedIdx] ?? null) : null
-  const canSubmit = !submitting && Boolean(selectedOption || freeText.trim())
+  const selectedIntent = resolveSelectedIntent(prompt, selectedIdx)
+  const typed = freeText.trim()
+  const typedIntent = resolveTypedIntent(typed)
+  const effectiveIntent = typed && !userPicked ? typedIntent : selectedIntent
+  const canSubmit = !submitting && Boolean(typed || selectedOption)
+  const confirmLabel =
+    effectiveIntent === 'pause'
+      ? '确认并暂停'
+      : effectiveIntent === 'cancel'
+        ? '确认并结束'
+        : '确认并继续'
 
   const handleConfirm = async (): Promise<void> => {
     if (!canSubmit) {
       return
     }
-    const ok = await onSubmit(selectedOption, freeText.trim() || null)
+    const ok =
+      typed && !userPicked
+        ? await onSubmit(null, typed, typedIntent === 'continue' ? null : typedIntent)
+        : await onSubmit(selectedOption, typed || null, selectedIntent)
+    if (ok) {
+      setFreeText('')
+    }
+  }
+
+  const handlePause = async (): Promise<void> => {
+    if (submitting) {
+      return
+    }
+    const ok = await onSubmit('先暂停', typed || null, 'pause')
     if (ok) {
       setFreeText('')
     }
@@ -75,7 +151,10 @@ export function AutonomousQuestionCard({
                 type="button"
                 data-testid={`autonomous-option-${idx}`}
                 disabled={submitting}
-                onClick={() => setSelectedIdx(idx)}
+                onClick={() => {
+                  setSelectedIdx(idx)
+                  setUserPicked(true)
+                }}
                 className={cn(
                   'flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors',
                   active
@@ -125,12 +204,21 @@ export function AutonomousQuestionCard({
         />
         <button
           type="button"
+          data-testid="autonomous-pause-btn"
+          disabled={submitting}
+          onClick={() => void handlePause()}
+          className="inline-flex h-8 shrink-0 items-center rounded-lg border border-white/[0.12] bg-[#1C1C1F] px-3 text-xs text-[#D4D4D8] hover:bg-[#27272B] disabled:opacity-40"
+        >
+          先暂停
+        </button>
+        <button
+          type="button"
           data-testid="autonomous-confirm-btn"
           disabled={!canSubmit}
           onClick={() => void handleConfirm()}
           className="orca-orch-cta inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs disabled:opacity-40"
         >
-          <span>确认并继续</span>
+          <span>{confirmLabel}</span>
         </button>
       </div>
     </div>

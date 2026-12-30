@@ -140,7 +140,7 @@ describe('Spotlight node.config_updated event sync and race-condition fallback',
     const runningSnap = makeSnapshot({ status: 'Running', revision: 2 })
     runningSnap.latestSeq = 4
 
-    const callMock = vi.fn(async (method: WorkflowRpcMethod) => {
+    const callMock = vi.fn(async (method: WorkflowRpcMethod, _params: unknown) => {
       if (method === 'workflow.node.updateConfig') {
         return {
           ok: false,
@@ -157,7 +157,8 @@ describe('Spotlight node.config_updated event sync and race-condition fallback',
       throw new Error(`Unexpected RPC: ${method}`)
     })
     const transport: WorkflowRpcTransport = {
-      call: (m, p) => callMock(m, p as Record<string, unknown>),
+      call: ((m: WorkflowRpcMethod, p: unknown) =>
+        callMock(m, p as Record<string, unknown>)) as unknown as WorkflowRpcTransport['call'],
       subscribeEvents: async () => ({ unsubscribe: () => undefined })
     }
     setWorkflowRpcTransport(transport)
@@ -208,12 +209,12 @@ describe('Spotlight node.config_updated event sync and race-condition fallback',
     }
 
     // 1. Stale RPC reply (revision 2) arrives after newer event (revision 3) already applied
-    let resolveRpc!: (val: unknown) => void
+    let resolveRpc: (val: unknown) => void = () => {}
+    const rpcResult = new Promise<unknown>((resolve) => {
+      resolveRpc = resolve
+    })
     const transport: WorkflowRpcTransport = {
-      call: async () =>
-        await new Promise((resolve) => {
-          resolveRpc = resolve
-        }),
+      call: (() => rpcResult) as unknown as WorkflowRpcTransport['call'],
       subscribeEvents: async () => ({ unsubscribe: () => undefined })
     }
     setWorkflowRpcTransport(transport)
@@ -265,7 +266,7 @@ describe('Spotlight node.config_updated event sync and race-condition fallback',
     })
     useWorkflowOrchestratorStore.getState().syncPaneDraftFromSnapshot('primary', syncedSnap)
     setWorkflowRpcTransport({
-      call: async () => ({
+      call: (async () => ({
         ok: true,
         node: makeNode({ status: 'Idle', revision: 2 }),
         data: {
@@ -277,7 +278,7 @@ describe('Spotlight node.config_updated event sync and race-condition fallback',
           },
           effortAdjusted: false
         }
-      }),
+      })) as unknown as WorkflowRpcTransport['call'],
       subscribeEvents: async () => ({ unsubscribe: () => undefined })
     })
     await useWorkflowOrchestratorStore.getState().updateNodeConfig(runId, 'n2_review', {

@@ -141,9 +141,11 @@ export class WorkflowOrchestratorPart implements WorkflowOrchestrator {
         await adapters.warmupWindowsJobSupport()
         const engine = new WorkflowEngine(db, sandbox, adapters, { host: this.deps.host })
         await engine.recoverOnStartup()
+        const control = new WorkflowControlService(engine)
+        control.solo.recoverOnStartup()
         this.db = db
         this.engine = engine
-        this.control = new WorkflowControlService(engine)
+        this.control = control
         // Periodic background sweep for deferred Windows sandbox cleanups.
         this.cleanupTimer = setInterval(() => {
           void sandbox.drainPendingCleanups().catch(() => {})
@@ -168,6 +170,9 @@ export class WorkflowOrchestratorPart implements WorkflowOrchestrator {
   }
 
   disposeWorkflowOrchestrator(): void {
+    if (this.control) {
+      void this.control.solo.dispose().catch(() => {})
+    }
     if (this.cleanupTimer) {
       clearInterval(this.cleanupTimer)
       this.cleanupTimer = null

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AutonomousOptionIntent } from '../../../../shared/workflow/workflow-phase5b-types'
 import type {
   AutonomousAllowedProfile,
   CliRadarEntry,
@@ -42,6 +43,7 @@ const AskUserActionSchema = z.object({
   title: z.string().trim().max(120).optional(),
   question: z.string().trim().min(1).max(2000),
   options: z.array(z.string().trim().min(1).max(200)).min(2).max(4),
+  optionIntents: z.array(z.enum(['continue', 'pause', 'cancel'])).optional(),
   recommendedIndex: z.number().int().min(0).max(3).optional(),
   rationale: z.string().max(400).optional()
 })
@@ -91,6 +93,7 @@ export type SanitizedCoordinatorDecision =
       title: string
       question: string
       options: string[]
+      optionIntents: AutonomousOptionIntent[]
       recommendedIndex: number
       rationale: string
     }
@@ -115,12 +118,101 @@ export type DecisionSanitizeContext = {
   allowedProfiles?: readonly AutonomousAllowedProfile[]
 }
 
+const NEGATED_STOP_RE = /(?:不要|别|勿|不可)(?:暂停|结束|取消|终止|放弃)/
+const PAUSE_OPTION_RE =
+  /^(?:先暂停|继续暂停|暂停(?:当前)?(?:推进|任务)?|稍后再试|暂不继续|暂时挂起|pause\b)/i
+const CANCEL_OPTION_RE =
+  /^(?:基于当前成果直接结束|结束本轮|不再继续|取消(?:当前)?(?:推进|任务)?|终止(?:当前)?(?:推进|任务)?|直接结束|放弃|cancel\b|abort\b)/i
+
+/** Infers option intent from a chosen option. Free-text pause/cancel is resolved separately. */
+export function inferAutonomousOptionIntent(
+  selectedOption: string | null | undefined,
+  explicitIntent?: AutonomousOptionIntent | null
+): AutonomousOptionIntent {
+  if (explicitIntent === 'pause' || explicitIntent === 'cancel' || explicitIntent === 'continue') {
+    return explicitIntent
+  }
+  const text = selectedOption?.trim() ?? ''
+  if (!text || NEGATED_STOP_RE.test(text)) {
+    return 'continue'
+  }
+  if (PAUSE_OPTION_RE.test(text)) {
+    return 'pause'
+  }
+  if (CANCEL_OPTION_RE.test(text)) {
+    return 'cancel'
+  }
+  return 'continue'
+}
+
+export type ResolvedAutonomousReply = {
+  intent: AutonomousOptionIntent
+  summaryOption: string | null
+  freeText: string | null
+}
+
+/**
+ * Explicit pause/cancel wins (the 先暂停 button or a chosen stop option).
+ * Otherwise free text is the whole instruction: a pause/cancel phrase suspends with 0 tokens,
+ * and any other text continues without gluing on a default option.
+ * A free-text supplement is concatenated only when the caller also sends a chosen option.
+ */
+export function resolveAutonomousReply(args: {
+  selectedOption: string | null
+  freeText: string | null
+  optionIntent?: AutonomousOptionIntent | null
+}): ResolvedAutonomousReply {
+  const selectedOption = args.selectedOption?.trim() || null
+  const freeText = args.freeText?.trim() || null
+  const explicit = args.optionIntent ?? null
+  if (explicit === 'pause' || explicit === 'cancel') {
+    return { intent: explicit, summaryOption: selectedOption, freeText }
+  }
+  if (freeText && !NEGATED_STOP_RE.test(freeText)) {
+    if (PAUSE_OPTION_RE.test(freeText)) {
+      return { intent: 'pause', summaryOption: null, freeText }
+    }
+    if (CANCEL_OPTION_RE.test(freeText)) {
+      return { intent: 'cancel', summaryOption: null, freeText }
+    }
+  }
+  if (!freeText && selectedOption && !NEGATED_STOP_RE.test(selectedOption)) {
+    const bare = inferAutonomousOptionIntent(selectedOption, null)
+    if (bare === 'pause' || bare === 'cancel') {
+      return { intent: bare, summaryOption: selectedOption, freeText: null }
+    }
+  }
+  if (freeText && !selectedOption) {
+    return { intent: 'continue', summaryOption: null, freeText }
+  }
+  return {
+    intent: inferAutonomousOptionIntent(selectedOption, explicit),
+    summaryOption: selectedOption,
+    freeText
+  }
+}
+
 /** Strips system-injected rules/round prefixes so distilled templates keep clean prompts. */
 export function stripInjectedPromptPrefixes(raw: string): string {
   let text = raw.trim()
   text = text.replace(/^\[项目规则与技能指引\][\s\S]*?\n\n(?=\S)/, '')
   text = text.replace(/\n\n\[上一轮（第 \d+ 轮）最终结论参考\][\s\S]*$/, '')
   return text.trim()
+}
+
+/** Grok and no-project tasks stay on `none`, so we never send isolated_worktree or extra dirs. */
+export function resolveTaskWorkspacePolicy(
+  cliId: string,
+  ctxPolicy: WorkspacePolicy,
+  requested: WorkspacePolicy | null | undefined
+): WorkspacePolicy {
+  if (cliId === 'grok' || ctxPolicy === 'none') {
+    return 'none'
+  }
+  if (ctxPolicy === 'isolated_worktree') {
+    return requested === 'readonly_base' ? 'readonly_base' : 'isolated_worktree'
+  }
+  return ctxPolicy
 }
 
 function sanitizeTask(
@@ -156,11 +248,11 @@ function sanitizeTask(
   }
 
   const role: WorkflowNodeRole = raw.role ?? 'executor'
-  const workspacePolicy: WorkspacePolicy = isGit
-    ? raw.workspacePolicy === 'readonly_base'
-      ? 'readonly_base'
-      : 'isolated_worktree'
-    : ctx.workspacePolicy
+  const workspacePolicy = resolveTaskWorkspacePolicy(
+    guarded.cliId,
+    ctx.workspacePolicy,
+    raw.workspacePolicy
+  )
   const mcpPolicy: NodeMcpPolicy =
     raw.mcpPolicy ?? (workspacePolicy === 'readonly_base' ? 'disabled' : 'inherit')
 
@@ -212,13 +304,18 @@ export function parseAndSanitizeCoordinatorDecision(
       typeof data.recommendedIndex === 'number' && data.recommendedIndex < data.options.length
         ? data.recommendedIndex
         : 0
+    const normalizedOptions = data.options.map((o) => o.trim())
+    const normalizedIntents: AutonomousOptionIntent[] = normalizedOptions.map((opt, idx) =>
+      inferAutonomousOptionIntent(opt, data.optionIntents?.[idx] ?? null)
+    )
     return {
       ok: true,
       decision: {
         action: 'ask_user',
         title: data.title?.trim() || '需要你确认一个细节',
         question: data.question.trim(),
-        options: data.options.map((o) => o.trim()),
+        options: normalizedOptions,
+        optionIntents: normalizedIntents,
         recommendedIndex: recIdx,
         rationale: data.rationale?.trim() ?? ''
       }

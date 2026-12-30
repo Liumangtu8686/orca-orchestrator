@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
+import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
+import { chunksForAttempt } from '../../../../../shared/workflow/blueprint-live-attempt'
 import type { WorkflowRunListItem } from '../../../../../shared/workflow/workflow-types'
 import { mergeStagesWithEmptySlots } from '../store/orchestrator-blueprint-actions'
 import {
@@ -22,6 +24,7 @@ import {
 import { ComposerCapsule } from './ComposerCapsule'
 
 const EMPTY_BLUEPRINT_RUNS: WorkflowRunListItem[] = []
+const EMPTY_LIVE_LOGS: Record<string, { chunk: string; attemptSeq?: number }[]> = {}
 
 function isLiveBlueprintRun(item: WorkflowRunListItem): boolean {
   return (
@@ -58,6 +61,7 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
   const selectBlueprintRun = useWorkflowOrchestratorStore((s) => s.selectBlueprintRun)
   const openNodeDrawer = useWorkflowOrchestratorStore((s) => s.openBlueprintNodeDrawer)
   const closeNodeDrawer = useWorkflowOrchestratorStore((s) => s.closeBlueprintNodeDrawer)
+  const loadNodeDetail = useWorkflowOrchestratorStore((s) => s.loadNodeDetail)
   const setDrawerTab = useWorkflowOrchestratorStore((s) => s.setBlueprintNodeDrawerTab)
   const renameBlueprint = useWorkflowOrchestratorStore((s) => s.renameBlueprint)
   const moveBlueprintGroup = useWorkflowOrchestratorStore((s) => s.moveBlueprintGroup)
@@ -81,6 +85,29 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
 
   const [taskTextByBp, setTaskTextByBp] = useState<Record<string, string>>({})
   const [extraInputsByBp, setExtraInputsByBp] = useState<Record<string, Record<string, string>>>({})
+  const [overlayDismissNonce, setOverlayDismissNonce] = useState(0)
+
+  const dismissOverlays = (): void => {
+    setOverlayDismissNonce((nonce) => nonce + 1)
+    closeNodeDrawer()
+    setHistoryOpen(false)
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.isComposing || isImeOwnedKeyboardEvent(event)) {
+        return
+      }
+      if (document.querySelector('[role="dialog"]')) {
+        return
+      }
+      setOverlayDismissNonce((nonce) => nonce + 1)
+      closeNodeDrawer()
+      setHistoryOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [closeNodeDrawer, setHistoryOpen])
   const [attachmentsByBp, setAttachmentsByBp] = useState<Record<string, DraftAttachment[]>>({})
 
   const blueprint =
@@ -93,6 +120,9 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
   const activeRunId =
     blueprint && !isDraft ? (activeRunIdByBp[blueprint.blueprintId] ?? null) : null
   const snapshot = activeRunId ? (snapshotsByRunId[activeRunId]?.snapshot ?? null) : null
+  const liveLogsByNode = activeRunId
+    ? (snapshotsByRunId[activeRunId]?.liveLogsByNode ?? EMPTY_LIVE_LOGS)
+    : EMPTY_LIVE_LOGS
   const blueprintRuns =
     blueprint && !isDraft
       ? (runsByBp[blueprint.blueprintId] ?? EMPTY_BLUEPRINT_RUNS)
@@ -129,6 +159,21 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
     }
     return { ...blueprint, stages: mergeStagesWithEmptySlots(blueprint.stages, emptySlots) }
   }, [blueprint, emptyStagesById, viewMode])
+
+  const watchedNode = snapshot?.nodes.find((node) => node.nodeId === selectedNodeId)
+  useEffect(() => {
+    if (viewMode === 'edit' || !activeRunId || !selectedNodeId) {
+      return
+    }
+    void loadNodeDetail(activeRunId, selectedNodeId)
+  }, [
+    viewMode,
+    activeRunId,
+    selectedNodeId,
+    watchedNode?.status,
+    watchedNode?.attemptSeq,
+    loadNodeDetail
+  ])
 
   const waitingGateNodes = useMemo(() => {
     if (viewMode !== 'run_live' || !snapshot || !blueprint) {
@@ -295,6 +340,7 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
         onCancelAiPlan={() => void cancelBlueprintAiPlan()}
         onDiscardPreview={clearBlueprintAiPreview}
         onApplyPreview={applyBlueprintAiPreview}
+        overlayDismissNonce={overlayDismissNonce}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -327,6 +373,8 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
                 void decideBlueprintGate(snapshot.run.runId, nodeId, decision, comment)
               }
             }}
+            onBackgroundClick={dismissOverlays}
+            liveLogsByNode={liveLogsByNode}
           />
 
           {viewMode === 'edit' ? (
@@ -454,6 +502,11 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
                 )
               }
             }}
+            liveChunks={chunksForAttempt(
+              liveLogsByNode[selectedNodeEntry.node.nodeId] ?? [],
+              snapshot?.nodes.find((node) => node.nodeId === selectedNodeEntry.node.nodeId)
+                ?.attemptSeq ?? 1
+            )}
           />
         ) : null}
       </div>

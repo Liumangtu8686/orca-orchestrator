@@ -1,15 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import {
-  Check,
-  FastForward,
-  Paperclip,
-  Pause,
-  Play,
-  RotateCcw,
-  Settings,
-  X,
-  Zap
-} from 'lucide-react'
+import { Settings, X } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import type {
   InjectionDeliveryMode,
@@ -28,6 +18,7 @@ import { ContextWatermarkBadge } from './ContextWatermarkBadge'
 import { HandoffNoticeStrip } from './HandoffNoticeStrip'
 import { ModelEffortPopover } from './ModelEffortPopover'
 import { NodeSandboxTabs } from './NodeSandboxTabs'
+import { SpotlightFlowControls } from './SpotlightFlowControls'
 import {
   cliDisplayName,
   effortShortLabelZh,
@@ -181,6 +172,7 @@ export function SpotlightCommandModal(): React.JSX.Element | null {
 
   const blockedIdle = runtime.status === 'Idle' && hasUnsettledPredecessors(snapshot, target.nodeId)
   const isShell = spec.cliId === 'shell'
+  const isAutonomous = snapshot.run.spec.orchestrationMode === 'autonomous'
   const effectiveMcpPolicy: NodeMcpPolicy =
     spec.mcpPolicy ?? (spec.workspacePolicy === 'readonly_base' ? 'disabled' : 'inherit')
   const effortZh = effortShortLabelZh(spec.effort)
@@ -230,363 +222,227 @@ export function SpotlightCommandModal(): React.JSX.Element | null {
         data-testid="spotlight-command-modal"
         className="orca-orch-spotlight flex max-h-[86vh] w-full max-w-[700px] flex-col overflow-visible rounded-2xl focus:outline-none"
       >
-        {/* Top Metadata Header (NO Token counts) */}
-        <div className="flex items-start justify-between gap-3 rounded-t-2xl border-b border-white/[0.08] px-5 py-3.5">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
+        {isAutonomous ? (
+          <div className="flex items-center justify-between gap-3 rounded-t-2xl border-b border-white/[0.08] px-5 py-3">
+            <div
+              data-testid="spotlight-reader-meta"
+              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#A1A1AA]"
+            >
               <span
                 className={cn('h-2 w-2 shrink-0 rounded-full', nodeStatusDotClass(runtime.status))}
               />
-              <h2 className="truncate text-[14.5px] font-semibold text-[#F4F4F5]">{spec.title}</h2>
-              <span className="rounded-md border border-white/[0.08] bg-[#1C1C1F] px-1.5 py-0.5 text-[10.5px] text-[#A1A1AA]">
-                {nodeStatusLabel(runtime.status)}
+              <span className="truncate text-[14px] font-semibold text-[#F4F4F5]">
+                {spec.title}
               </span>
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[#71717A]">
-              {isShell ? (
-                <span
-                  data-testid="spotlight-shell-meta"
-                  className="inline-flex items-center gap-1 text-[#A1A1AA]"
-                >
-                  <Settings size={11} aria-hidden />
-                  <span>命令 · 0 Token</span>
-                </span>
-              ) : canEditConfig ? (
-                <ModelEffortPopover
-                  placement="down"
-                  triggerTestId="spotlight-model-effort-trigger"
-                  clis={clis}
-                  clisLoading={clisLoading}
-                  onRefreshClis={() => void refreshClis(true)}
-                  cliId={spec.cliId}
-                  model={spec.model}
-                  effort={spec.effort}
-                  disabled={nodeBusy}
-                  lockedCliId={lockedCliId}
-                  lockedCliHint={
-                    lockedCliId
-                      ? '暂停会话中仅支持调整当前 CLI 模型/档位，换引擎请点「销毁重跑」'
-                      : undefined
-                  }
-                  onChange={(next) => {
-                    void updateNodeConfig(target.runId, target.nodeId, {
-                      ...next,
-                      mcpPolicy: effectiveMcpPolicy
-                    })
-                  }}
-                />
-              ) : (
-                <span
-                  data-testid="spotlight-readonly-model-meta"
-                  className="inline-flex flex-wrap items-center gap-1.5"
-                >
-                  <span>{cliDisplayName(spec.cliId)}</span>
-                  {spec.model ? (
-                    <>
-                      <span>·</span>
-                      <span className="font-mono text-[#A1A1AA]">{spec.model}</span>
-                    </>
-                  ) : null}
-                  {effortZh ? (
-                    <>
-                      <span>·</span>
-                      <span>{effortZh}</span>
-                    </>
-                  ) : null}
-                </span>
-              )}
-              {!isShell && canEditConfig ? (
-                <button
-                  type="button"
-                  data-testid="spotlight-mcp-toggle"
-                  disabled={nodeBusy}
-                  onClick={() => {
-                    const nextMcp: NodeMcpPolicy =
-                      effectiveMcpPolicy === 'disabled' ? 'inherit' : 'disabled'
-                    void updateNodeConfig(target.runId, target.nodeId, {
-                      cliId: spec.cliId,
-                      customCommandRef: spec.customCommandRef,
-                      model: spec.model,
-                      effort: spec.effort,
-                      mcpPolicy: nextMcp
-                    })
-                  }}
-                  className="inline-flex h-7 items-center rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-2 text-[11px] text-[#A1A1AA] transition-colors hover:border-white/[0.15] hover:bg-[#232327] hover:text-[#F4F4F5] disabled:opacity-40"
-                >
-                  MCP：{effectiveMcpPolicy === 'disabled' ? '禁用外部' : '跟随仓库'}
-                </button>
-              ) : !isShell && effectiveMcpPolicy === 'disabled' ? (
-                <>
-                  <span>·</span>
-                  <span>MCP 已禁用</span>
-                </>
-              ) : null}
+              <span>{nodeStatusLabel(runtime.status)}</span>
+              <span>·</span>
+              <span>
+                {cliDisplayName(spec.cliId)}
+                {spec.model ? ` · ${spec.model}` : ''}
+              </span>
               <span>·</span>
               <span>{formatDurationMs(runtime.usage.durationMs)}</span>
-              <span>·</span>
-              <span>重试 {runtime.usage.retryCount}</span>
-              {!isShell ? (
-                <ContextWatermarkBadge
-                  usage={runtime.usage}
-                  model={spec.model}
-                  testId="spotlight-context-watermark"
-                />
-              ) : null}
+              <ContextWatermarkBadge
+                usage={runtime.usage}
+                model={spec.model}
+                testId="spotlight-context-watermark"
+              />
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="spotlight-close-btn"
+                onClick={closeInspector}
+                className="rounded-md p-1 text-[#A1A1AA] hover:bg-[#232327] hover:text-[#F4F4F5]"
+                aria-label="关闭"
+              >
+                <X size={15} />
+              </button>
             </div>
           </div>
+        ) : (
+          <div className="flex items-start justify-between gap-3 rounded-t-2xl border-b border-white/[0.08] px-5 py-3.5">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span
+                  className={cn(
+                    'h-2 w-2 shrink-0 rounded-full',
+                    nodeStatusDotClass(runtime.status)
+                  )}
+                />
+                <h2 className="truncate text-[14.5px] font-semibold text-[#F4F4F5]">
+                  {spec.title}
+                </h2>
+                <span className="rounded-md border border-white/[0.08] bg-[#1C1C1F] px-1.5 py-0.5 text-[10.5px] text-[#A1A1AA]">
+                  {nodeStatusLabel(runtime.status)}
+                </span>
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[#71717A]">
+                {isShell ? (
+                  <span
+                    data-testid="spotlight-shell-meta"
+                    className="inline-flex items-center gap-1 text-[#A1A1AA]"
+                  >
+                    <Settings size={11} aria-hidden />
+                    <span>命令 · 0 Token</span>
+                  </span>
+                ) : canEditConfig ? (
+                  <ModelEffortPopover
+                    placement="down"
+                    triggerTestId="spotlight-model-effort-trigger"
+                    clis={clis}
+                    clisLoading={clisLoading}
+                    onRefreshClis={() => void refreshClis(true)}
+                    cliId={spec.cliId}
+                    model={spec.model}
+                    effort={spec.effort}
+                    disabled={nodeBusy}
+                    lockedCliId={lockedCliId}
+                    lockedCliHint={
+                      lockedCliId
+                        ? '暂停会话中仅支持调整当前 CLI 模型/档位，换引擎请点「销毁重跑」'
+                        : undefined
+                    }
+                    onChange={(next) => {
+                      void updateNodeConfig(target.runId, target.nodeId, {
+                        ...next,
+                        mcpPolicy: effectiveMcpPolicy
+                      })
+                    }}
+                  />
+                ) : (
+                  <span
+                    data-testid="spotlight-readonly-model-meta"
+                    className="inline-flex flex-wrap items-center gap-1.5"
+                  >
+                    <span>{cliDisplayName(spec.cliId)}</span>
+                    {spec.model ? (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono text-[#A1A1AA]">{spec.model}</span>
+                      </>
+                    ) : null}
+                    {effortZh ? (
+                      <>
+                        <span>·</span>
+                        <span>{effortZh}</span>
+                      </>
+                    ) : null}
+                  </span>
+                )}
+                {!isShell && canEditConfig ? (
+                  <button
+                    type="button"
+                    data-testid="spotlight-mcp-toggle"
+                    disabled={nodeBusy}
+                    onClick={() => {
+                      const nextMcp: NodeMcpPolicy =
+                        effectiveMcpPolicy === 'disabled' ? 'inherit' : 'disabled'
+                      void updateNodeConfig(target.runId, target.nodeId, {
+                        cliId: spec.cliId,
+                        customCommandRef: spec.customCommandRef,
+                        model: spec.model,
+                        effort: spec.effort,
+                        mcpPolicy: nextMcp
+                      })
+                    }}
+                    className="inline-flex h-7 items-center rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-2 text-[11px] text-[#A1A1AA] transition-colors hover:border-white/[0.15] hover:bg-[#232327] hover:text-[#F4F4F5] disabled:opacity-40"
+                  >
+                    MCP：{effectiveMcpPolicy === 'disabled' ? '禁用外部' : '跟随仓库'}
+                  </button>
+                ) : !isShell && effectiveMcpPolicy === 'disabled' ? (
+                  <>
+                    <span>·</span>
+                    <span>MCP 已禁用</span>
+                  </>
+                ) : null}
+                <span>·</span>
+                <span>{formatDurationMs(runtime.usage.durationMs)}</span>
+                <span>·</span>
+                <span>重试 {runtime.usage.retryCount}</span>
+                {!isShell ? (
+                  <ContextWatermarkBadge
+                    usage={runtime.usage}
+                    model={spec.model}
+                    testId="spotlight-context-watermark"
+                  />
+                ) : null}
+              </div>
+            </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="rounded border border-white/[0.08] bg-[#1C1C1F] px-1.5 py-0.5 font-mono text-[10px] text-[#71717A]">
-              Esc
-            </span>
-            <button
-              type="button"
-              data-testid="spotlight-close-btn"
-              onClick={closeInspector}
-              className="rounded-md p-1 text-[#A1A1AA] hover:bg-[#232327] hover:text-[#F4F4F5]"
-              aria-label="关闭"
-            >
-              <X size={15} />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="rounded border border-white/[0.08] bg-[#1C1C1F] px-1.5 py-0.5 font-mono text-[10px] text-[#71717A]">
+                Esc
+              </span>
+              <button
+                type="button"
+                data-testid="spotlight-close-btn"
+                onClick={closeInspector}
+                className="rounded-md p-1 text-[#A1A1AA] hover:bg-[#232327] hover:text-[#F4F4F5]"
+                aria-label="关闭"
+              >
+                <X size={15} />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Scrollable Body */}
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto rounded-b-2xl px-5 py-4 scrollbar-sleek">
-          {/* Status-Scoped Flow Control Row */}
-          <div data-testid="spotlight-actions-row" className="flex flex-wrap items-center gap-2">
-            {runtime.status === 'WaitingApproval' ? (
-              <button
-                type="button"
-                data-testid="spotlight-approve-btn"
-                disabled={nodeBusy}
-                onClick={() => void approveNode(target.runId, target.nodeId)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#F59E0B]/15 px-3 text-xs font-medium text-[#FCD34D] transition-colors hover:bg-[#F59E0B]/25 disabled:opacity-35"
-              >
-                <Check size={13} />
-                <span>继续下一步</span>
-              </button>
-            ) : null}
-
-            {runtime.status === 'Running' ? (
-              <button
-                type="button"
-                data-testid="spotlight-pause-btn"
-                disabled={nodeBusy}
-                onClick={() => void pauseNode(target.runId, target.nodeId)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-3 text-xs font-medium text-[#D4D4D8] transition-colors hover:bg-[#232327] hover:text-[#F4F4F5] disabled:opacity-35"
-              >
-                <Pause size={12} />
-                <span>暂停</span>
-              </button>
-            ) : null}
-
-            {runtime.status === 'Paused' ? (
-              <button
-                type="button"
-                data-testid="spotlight-resume-btn"
-                disabled={nodeBusy}
-                onClick={() => void resumeNode(target.runId, target.nodeId)}
-                className="orca-orch-cta inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs disabled:opacity-35"
-              >
-                <Play size={12} fill="currentColor" />
-                <span>恢复执行</span>
-              </button>
-            ) : null}
-
-            {blockedIdle ? (
-              <button
-                type="button"
-                data-testid="spotlight-force-btn"
-                disabled={nodeBusy}
-                onClick={() => void forceExecuteNode(target.runId, target.nodeId)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-3 text-xs font-medium text-[#D4D4D8] transition-colors hover:bg-[#232327] hover:text-[#F4F4F5] disabled:opacity-35"
-              >
-                <Zap size={12} />
-                <span>跳过依赖立即执行</span>
-              </button>
-            ) : null}
-
-            {runtime.status === 'Idle' || runtime.status === 'Paused' ? (
-              <button
-                type="button"
-                data-testid="spotlight-skip-btn"
-                disabled={nodeBusy}
-                onClick={() => void skipNode(target.runId, target.nodeId)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-3 text-xs font-medium text-[#D4D4D8] transition-colors hover:bg-[#232327] hover:text-[#F4F4F5] disabled:opacity-35"
-              >
-                <FastForward size={12} />
-                <span>跳过</span>
-              </button>
-            ) : null}
-
-            {runtime.status === 'Done' ||
-            runtime.status === 'Error' ||
-            runtime.status === 'Skipped' ||
-            runtime.status === 'Paused' ||
-            runtime.status === 'WaitingApproval' ? (
-              <button
-                type="button"
-                data-testid="spotlight-retry-btn"
-                disabled={nodeBusy}
-                onClick={() =>
-                  void retryNode(target.runId, target.nodeId, { abortIfRunning: false })
-                }
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-3 text-xs font-medium text-[#D4D4D8] transition-colors hover:bg-[#232327] hover:text-[#F4F4F5] disabled:opacity-35"
-              >
-                <RotateCcw size={12} />
-                <span>销毁重跑</span>
-              </button>
-            ) : null}
-          </div>
-
-          {isShell ? (
-            <div className="flex flex-col gap-2 rounded-xl border border-white/[0.08] bg-[#0F0F11] p-3">
-              <div className="flex items-center justify-between text-[11px] text-[#71717A]">
-                <span>执行命令（0 Token）</span>
-                {!canEditConfig ? <span>只读</span> : null}
-              </div>
-              <textarea
-                rows={3}
-                data-testid="spotlight-shell-command-input"
-                readOnly={!canEditConfig}
-                value={shellCmdValue}
-                onChange={(e) =>
-                  setShellCmdByKey((prev) => ({ ...prev, [detailKey]: e.target.value }))
-                }
-                placeholder="pnpm test && tsc --noEmit"
-                className="w-full resize-none bg-transparent font-mono text-[12.5px] leading-relaxed text-[#F4F4F5] placeholder:text-[#52525B] focus:outline-none"
-              />
-              {canEditConfig ? (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    data-testid="spotlight-shell-save-btn"
-                    disabled={nodeBusy || !shellCmdDirty || !shellCmdValue.trim()}
-                    onClick={() => void handleSaveShellCommand()}
-                    className="orca-orch-cta inline-flex h-8 items-center rounded-lg px-3.5 text-xs disabled:opacity-35"
-                  >
-                    保存命令
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <div
-              onDragOver={(e) => {
-                if (isExternalFileDrag(e)) {
-                  e.preventDefault()
-                  e.dataTransfer.dropEffect = 'copy'
-                  setFileDragActive(true)
-                }
-              }}
-              onDragLeave={(e) => {
-                if (fileDragActive && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                  setFileDragActive(false)
-                }
-              }}
-              onDrop={(e) => {
-                if (!isExternalFileDrag(e)) {
-                  return
-                }
+          <SpotlightFlowControls
+            readerMode={isAutonomous}
+            status={runtime.status}
+            nodeBusy={nodeBusy}
+            blockedIdle={blockedIdle}
+            isShell={isShell}
+            canEditConfig={canEditConfig}
+            shellCmdValue={shellCmdValue}
+            shellCmdDirty={shellCmdDirty}
+            onShellCmdChange={(value) =>
+              setShellCmdByKey((prev) => ({ ...prev, [detailKey]: value }))
+            }
+            onSaveShell={() => void handleSaveShellCommand()}
+            instruction={instruction}
+            onInstructionChange={setInstruction}
+            deliveryMode={deliveryMode}
+            onDeliveryMode={setDeliveryMode}
+            attachments={attachments}
+            onRemoveAttachment={(sourcePath) =>
+              setAttachments((prev) => prev.filter((item) => item.sourcePath !== sourcePath))
+            }
+            fileDragActive={fileDragActive}
+            onDragOver={(e) => {
+              if (isExternalFileDrag(e)) {
                 e.preventDefault()
+                e.dataTransfer.dropEffect = 'copy'
+                setFileDragActive(true)
+              }
+            }}
+            onDragLeave={(e) => {
+              if (fileDragActive && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
                 setFileDragActive(false)
-                const dropped = extractDroppedAttachments(e.dataTransfer)
-                if (dropped.length > 0) {
-                  setAttachments((prev) => mergeAttachments(prev, dropped))
-                }
-              }}
-              className={cn(
-                'flex flex-col gap-2.5 rounded-xl border border-white/[0.08] bg-[#0F0F11] p-3 transition-colors',
-                fileDragActive && 'border-white/30 bg-[#18181C]'
-              )}
-            >
-              {attachments.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {attachments.map((att) => (
-                    <span
-                      key={att.sourcePath}
-                      title={att.sourcePath}
-                      className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#1C1C1F] px-2 py-0.5 font-mono text-[11px] text-[#D4D4D8]"
-                    >
-                      <span className="max-w-[180px] truncate">{att.displayName}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAttachments((prev) =>
-                            prev.filter((item) => item.sourcePath !== att.sourcePath)
-                          )
-                        }
-                        className="text-[#71717A] hover:text-[#F4F4F5]"
-                        aria-label={`移除 ${att.displayName}`}
-                      >
-                        <X size={10} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-
-              <textarea
-                rows={3}
-                data-testid="spotlight-inject-input"
-                value={instruction}
-                onChange={(e) => setInstruction(e.target.value)}
-                placeholder="追加局部指令（仅作用于当前节点）…"
-                className="w-full resize-none bg-transparent text-[13px] leading-relaxed text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none"
-              />
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="spotlight-attach-btn"
-                    onClick={() => void handlePickFiles()}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-2.5 text-xs text-[#D4D4D8] hover:bg-[#232327]"
-                  >
-                    <Paperclip size={12} className="text-[#A1A1AA]" />
-                    <span>附件</span>
-                  </button>
-                  <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#141416] p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setDeliveryMode('graceful_turn_boundary')}
-                      className={cn(
-                        'rounded-md px-2 py-0.5 transition-colors',
-                        deliveryMode === 'graceful_turn_boundary'
-                          ? 'bg-[#232327] text-[#F4F4F5]'
-                          : 'text-[#71717A] hover:text-[#D4D4D8]'
-                      )}
-                    >
-                      回合边界续跑
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeliveryMode('interrupt_and_resume')}
-                      className={cn(
-                        'rounded-md px-2 py-0.5 transition-colors',
-                        deliveryMode === 'interrupt_and_resume'
-                          ? 'bg-[#232327] text-[#F4F4F5]'
-                          : 'text-[#71717A] hover:text-[#D4D4D8]'
-                      )}
-                    >
-                      立即中断续跑
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="spotlight-inject-submit-btn"
-                  disabled={nodeBusy || !instruction.trim()}
-                  onClick={() => void handleInject()}
-                  className="orca-orch-cta inline-flex h-8 items-center rounded-lg px-3.5 text-xs"
-                >
-                  注入并继续
-                </button>
-              </div>
-            </div>
-          )}
+              }
+            }}
+            onDrop={(e) => {
+              if (!isExternalFileDrag(e)) {
+                return
+              }
+              e.preventDefault()
+              setFileDragActive(false)
+              const dropped = extractDroppedAttachments(e.dataTransfer)
+              if (dropped.length > 0) {
+                setAttachments((prev) => mergeAttachments(prev, dropped))
+              }
+            }}
+            onPickFiles={() => void handlePickFiles()}
+            onInject={() => void handleInject()}
+            onApprove={() => void approveNode(target.runId, target.nodeId)}
+            onPause={() => void pauseNode(target.runId, target.nodeId)}
+            onResume={() => void resumeNode(target.runId, target.nodeId)}
+            onForce={() => void forceExecuteNode(target.runId, target.nodeId)}
+            onSkip={() => void skipNode(target.runId, target.nodeId)}
+            onRetry={() => void retryNode(target.runId, target.nodeId, { abortIfRunning: false })}
+          />
 
           <HandoffNoticeStrip handoff={runtime.handoff} />
 

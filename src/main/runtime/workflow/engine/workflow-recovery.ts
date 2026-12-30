@@ -104,10 +104,17 @@ export async function recoverWorkflowOnStartup(
 
     if (run.spec.orchestrationMode === 'autonomous') {
       const autoState = db.getAutonomousState(run.runId)
-      if (autoState && (autoState.status === 'deciding' || autoState.status === 'executing_step')) {
+      if (autoState?.status === 'paused') {
+        if (run.state !== 'Paused') {
+          db.updateRunState(run.runId, 'Paused', now)
+        }
+      } else if (
+        autoState &&
+        (autoState.status === 'deciding' || autoState.status === 'executing_step')
+      ) {
         db.transaction(() => {
           autoState.status = 'failed'
-          autoState.failureReason = '客户端重启导致全自动推进中断，请新建或重跑。'
+          autoState.failureReason = '客户端重启导致全自动推进中断，可点击重试继续。'
           autoState.updatedAt = now
           db.upsertAutonomousState(autoState)
           db.updateRunState(run.runId, 'Failed', now)

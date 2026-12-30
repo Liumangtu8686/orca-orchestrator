@@ -90,12 +90,14 @@ export function applyWorkflowEventToBundle(
     const stream: LiveLogLine['stream'] =
       streamRaw === 'stderr' || streamRaw === 'structured' ? streamRaw : 'stdout'
     const existing = bundle.liveLogsByNode[nodeId] ?? []
+    const attemptSeqRaw = event.payload.attemptSeq
     const line: LiveLogLine = {
       id: `${event.seq}_${event.createdAt}_${existing.length}`,
       nodeId,
       stream,
       chunk,
-      createdAt: event.createdAt
+      createdAt: event.createdAt,
+      ...(typeof attemptSeqRaw === 'number' ? { attemptSeq: attemptSeqRaw } : {})
     }
     const nextLogs =
       existing.length >= MAX_LIVE_LOGS_PER_NODE

@@ -1,28 +1,19 @@
 import React, { useMemo, useState } from 'react'
-import {
-  ChevronUp,
-  ClipboardList,
-  GripVertical,
-  Loader2,
-  Lock,
-  Plus,
-  Settings,
-  Sparkles
-} from 'lucide-react'
+import { GripVertical, Loader2, Lock, Plus, Settings, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import type {
   WorkflowCliId,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
-import { groupRunNodesIntoStages } from '../store/orchestrator-draft-helpers'
 import { skillsCwdKey } from '../store/orchestrator-plan-template-actions'
 import { useWorkflowOrchestratorStore } from '../store/orchestrator-store'
 import type { DraftNodeItem, PaneId } from '../store/orchestrator-types'
+import { LiveRunTrackView, TrackCollapseActions } from './LiveRunTrackView'
 import { ModelEffortPopover } from './ModelEffortPopover'
 import { NodeEditModal } from './NodeEditModal'
 import { NodeEntityCard } from './NodeEntityCard'
 import { StageConnectorSvg } from './StageConnector'
-import { cliDisplayName } from './status-helpers'
+import { cliDisplayName, isInstalledRegisteredAiCli } from './status-helpers'
 
 type DragPayload =
   | { kind: 'cli'; cliId: WorkflowCliId }
@@ -99,19 +90,19 @@ export function OrchestrationTrack({
   const [editingRef, setEditingRef] = useState<{ stageId: string; localId: string } | null>(null)
 
   const cliChips = useMemo(() => {
-    const coreIds: WorkflowCliId[] = ['codex', 'kiro', 'agy']
-    return coreIds.map((id) => {
-      const found = clis.find((c) => c.id === id)
-      return {
-        id,
-        label: cliDisplayName(id),
-        online: found?.online ?? id !== 'agy'
-      }
-    })
+    return clis.filter(isInstalledRegisteredAiCli).map((entry) => ({
+      id: entry.id as WorkflowCliId,
+      label: cliDisplayName(entry.id),
+      online: entry.online
+    }))
   }, [clis])
 
   const defaultAddCli: WorkflowCliId =
-    (clis.find((c) => c.adapterRegistered && c.online)?.id as WorkflowCliId | undefined) ?? 'codex'
+    (clis.find((c) => isInstalledRegisteredAiCli(c) && c.online)?.id as
+      | WorkflowCliId
+      | undefined) ??
+    (clis.find(isInstalledRegisteredAiCli)?.id as WorkflowCliId | undefined) ??
+    'agy'
 
   const editingNode: DraftNodeItem | null = editingRef
     ? (draft.stages
@@ -149,96 +140,16 @@ export function OrchestrationTrack({
 
   // Live Run View (expanded from ribbon while running/paused)
   if (snapshot) {
-    const layers = groupRunNodesIntoStages(snapshot)
-    const specById = new Map(snapshot.run.spec.nodes.map((n) => [n.nodeId, n]))
-    const runtimeById = new Map(snapshot.nodes.map((n) => [n.nodeId, n]))
     return (
-      <div className="shrink-0 border-b border-white/[0.08] bg-[#0A0A0B] px-5 py-3">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-medium text-[#F4F4F5]">执行流程</span>
-            <span className="text-[#71717A]">
-              {layers.length} 阶段 · {snapshot.nodes.length} 节点
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {boardCount > 0 ? (
-              <button
-                type="button"
-                data-testid="track-board-btn"
-                onClick={() => openBoardDrawer(snapshot.run.runId)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#A1A1AA] hover:bg-[#1C1C1F] hover:text-[#F4F4F5]"
-              >
-                <ClipboardList size={12} aria-hidden />
-                <span>纪要与产物</span>
-                <span className="rounded bg-white/[0.08] px-1 font-mono text-[10px] text-[#A1A1AA]">
-                  {boardCount}
-                </span>
-              </button>
-            ) : null}
-            {canCollapse ? (
-              <button
-                type="button"
-                data-testid="collapse-track-btn"
-                onClick={() => setRunTrackExpanded(snapshot.run.runId, false)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#A1A1AA] hover:bg-[#1C1C1F] hover:text-[#F4F4F5]"
-              >
-                <span>收起流程</span>
-                <ChevronUp size={13} />
-              </button>
-            ) : null}
-          </div>
-        </div>
-        <div className="flex items-center overflow-x-auto pb-2 scrollbar-sleek">
-          <div className="mx-auto flex items-center">
-            {layers.map((layerIds, idx) => {
-              const nextLayer = layers[idx + 1]
-              return (
-                <React.Fragment key={layerIds.join('_')}>
-                  <div className="flex shrink-0 flex-col gap-3">
-                    {layerIds.map((nodeId) => {
-                      const spec = specById.get(nodeId)
-                      const runtime = runtimeById.get(nodeId)
-                      if (!spec || !runtime) {
-                        return null
-                      }
-                      const selected =
-                        inspectorTarget?.runId === snapshot.run.runId &&
-                        inspectorTarget?.nodeId === nodeId
-                      return (
-                        <NodeEntityCard
-                          key={nodeId}
-                          testId={`track-node-${nodeId}`}
-                          title={spec.title}
-                          cliId={spec.cliId}
-                          model={spec.model}
-                          promptPreview={spec.prompt}
-                          workspacePolicy={spec.workspacePolicy}
-                          approvalPolicy={spec.approvalPolicy}
-                          pinnedSkillsCount={spec.pinnedSkills?.length ?? 0}
-                          usage={runtime.usage}
-                          handoffTruncated={Boolean(runtime.handoff?.handoffTruncated)}
-                          status={runtime.status}
-                          selected={selected}
-                          onClick={() => openInspector({ runId: snapshot.run.runId, nodeId })}
-                        />
-                      )
-                    })}
-                  </div>
-                  {nextLayer ? (
-                    <div className="relative flex w-24 shrink-0 items-center justify-center">
-                      <StageConnectorSvg
-                        leftCount={layerIds.length}
-                        rightCount={nextLayer.length}
-                      />
-                    </div>
-                  ) : null}
-                </React.Fragment>
-              )
-            })}
-          </div>
-        </div>
-      </div>
+      <LiveRunTrackView
+        snapshot={snapshot}
+        boardCount={boardCount}
+        canCollapse={canCollapse}
+        inspectorTarget={inspectorTarget}
+        onOpenBoard={openBoardDrawer}
+        onCollapse={(runId) => setRunTrackExpanded(runId, false)}
+        onOpenInspector={openInspector}
+      />
     )
   }
 
@@ -376,31 +287,13 @@ export function OrchestrationTrack({
           </button>
 
           {canCollapse && collapseRunId ? (
-            <>
-              {boardCount > 0 ? (
-                <button
-                  type="button"
-                  data-testid="track-board-btn"
-                  onClick={() => openBoardDrawer(collapseRunId)}
-                  className="ml-1 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#A1A1AA] hover:bg-[#1C1C1F] hover:text-[#F4F4F5]"
-                >
-                  <ClipboardList size={12} aria-hidden />
-                  <span>纪要与产物</span>
-                  <span className="rounded bg-white/[0.08] px-1 font-mono text-[10px] text-[#A1A1AA]">
-                    {boardCount}
-                  </span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                data-testid="collapse-track-btn"
-                onClick={() => setRunTrackExpanded(collapseRunId, false)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#A1A1AA] hover:bg-[#1C1C1F] hover:text-[#F4F4F5]"
-              >
-                <span>收起流程</span>
-                <ChevronUp size={13} />
-              </button>
-            </>
+            <TrackCollapseActions
+              runId={collapseRunId}
+              boardCount={boardCount}
+              canCollapse={canCollapse}
+              onOpenBoard={openBoardDrawer}
+              onCollapse={(runId) => setRunTrackExpanded(runId, false)}
+            />
           ) : null}
         </div>
       </div>

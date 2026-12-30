@@ -7,7 +7,9 @@ import {
   loadBlueprintWorkspaceBinding,
   loadLastWorkspaceBinding
 } from '../utils/workspace-probe'
+import { pickDefaultAiTarget } from '../utils/blueprint-distill'
 import { createDefaultDraft, groupRunNodesIntoStages } from './orchestrator-draft-helpers'
+import { createOrchestratorActionGuard } from './orchestrator-action-guard'
 import { createAutonomousActions } from './orchestrator-autonomous-actions'
 import {
   createBlueprintActions,
@@ -22,6 +24,7 @@ import {
 } from './orchestrator-node-actions'
 import { createPlanTemplateActions } from './orchestrator-plan-template-actions'
 import { createRunActions } from './orchestrator-run-actions'
+import { createSoloActions, disposeAllSoloStreams } from './orchestrator-solo-actions'
 import { syncPanesFromSnapshotDiff } from './orchestrator-run-helpers'
 import { disposeAllRunStreams, syncDesiredRunStreams } from './orchestrator-subscriptions'
 import type {
@@ -86,17 +89,23 @@ function buildInitialState(): OrchestratorStoreData {
       primary: {
         paneId: 'primary',
         runId: null,
+        soloThreadId: null,
         draftSyncedFromRunId: null,
         draft: seedDraft()
       },
       secondary: {
         paneId: 'secondary',
         runId: null,
+        soloThreadId: null,
         draftSyncedFromRunId: null,
         draft: seedDraft()
       }
     },
     sessionFilter: 'all',
+    soloThreads: [],
+    soloThreadsLoading: false,
+    soloSnapshotsByThreadId: {},
+    soloLastSeqByThreadId: {},
     runs: [],
     runsTotal: 0,
     runsLoading: false,
@@ -141,21 +150,7 @@ function buildInitialState(): OrchestratorStoreData {
 }
 
 export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get) => {
-  const withActionGuard = async (key: string, fn: () => Promise<boolean>): Promise<boolean> => {
-    if (get().inFlightActions[key]) {
-      return false
-    }
-    set((state) => ({ inFlightActions: { ...state.inFlightActions, [key]: true } }))
-    try {
-      return await fn()
-    } finally {
-      set((state) => {
-        const next = { ...state.inFlightActions }
-        delete next[key]
-        return { inFlightActions: next }
-      })
-    }
-  }
+  const { releaseActionGuard, withActionGuard } = createOrchestratorActionGuard(get, set)
 
   const subscriptionBridge = {
     getState: () => get(),
@@ -192,6 +187,10 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
     get,
     set,
     bumpPaneEpoch,
+    releasePaneSendGuard: (paneId) => {
+      releaseActionGuard(`send_solo:${paneId}`)
+      releaseActionGuard(`send_chat:${paneId}`)
+    },
     syncStreams: () => syncDesiredRunStreams(subscriptionBridge)
   })
   const blueprintActions = createBlueprintActions({
@@ -210,6 +209,19 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
     syncStreams: () => syncDesiredRunStreams(subscriptionBridge),
     withInitialAttachmentRefs
   })
+  const soloActions = createSoloActions({
+    get,
+    set,
+    withActionGuard,
+    makeNotice,
+    bumpPaneEpoch,
+    getPaneEpoch: (paneId) => paneEpochByPaneId[paneId],
+    releasePaneSendGuard: (paneId) => {
+      releaseActionGuard(`send_solo:${paneId}`)
+      releaseActionGuard(`send_chat:${paneId}`)
+    },
+    syncStreams: () => syncDesiredRunStreams(subscriptionBridge)
+  })
 
   return {
     ...buildInitialState(),
@@ -220,13 +232,16 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
     ...draftActions,
     ...blueprintActions,
     ...runActions,
+    ...soloActions,
 
     setConsoleOpen: (open) => {
       set({ consoleOpen: open })
       if (!open) {
         disposeAllRunStreams()
+        disposeAllSoloStreams()
       } else {
         void get().refreshRuns()
+        void get().refreshSoloThreads()
         void get().refreshClis(false)
         void get().refreshTemplates()
         void get().refreshPlannerModelPref()
@@ -254,6 +269,7 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
       try {
         const res = await workflowRpcClient.listRuns({ limit: 100, offset: 0 })
         set({ runs: res.runs, runsTotal: res.total, runsLoading: false })
+        void get().refreshSoloThreads()
       } catch (err) {
         set({ runsLoading: false, notice: makeNotice('error', `加载会话列表失败：${String(err)}`) })
       }
@@ -263,7 +279,82 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
       set({ clisLoading: true })
       try {
         const res = await workflowRpcClient.listClis({ refresh: forceRefresh })
-        set({ clis: res.clis, clisDetectedAt: res.detectedAt, clisLoading: false })
+        set((state) => {
+          const installed = res.clis.filter(
+            (c) => c.adapterRegistered && c.installed && c.id !== 'shell' && c.id !== 'custom'
+          )
+          const cliById = new Map(res.clis.map((c) => [c.id, c]))
+          let nextPanes = state.panes
+          if (installed.length > 0) {
+            const fallback = pickDefaultAiTarget(res.clis)
+            const secondaryEntry = installed.find((c) => c.id !== fallback.cliId) ?? installed[0]
+            const secondaryTarget = {
+              cliId: secondaryEntry.id as typeof fallback.cliId,
+              model: secondaryEntry.defaultModel ?? secondaryEntry.availableModels[0]?.id ?? null,
+              effort: secondaryEntry.supportedEfforts.includes('medium')
+                ? ('medium' as const)
+                : (secondaryEntry.supportedEfforts[0] ?? null)
+            }
+            for (const paneId of Object.keys(state.panes) as PaneId[]) {
+              const pane = state.panes[paneId]
+              if (pane.runId) {
+                continue
+              }
+              const currentEntry = cliById.get(pane.draft.singleCliId)
+              const needSingleFix = Boolean(currentEntry && !currentEntry.installed)
+              const isUntouchedDefaultStages =
+                !pane.draft.title.trim() && !pane.draft.draftGoal.trim()
+              let stagesChanged = false
+              const nextStages = isUntouchedDefaultStages
+                ? pane.draft.stages.map((stage, sIdx) => ({
+                    ...stage,
+                    nodes: stage.nodes.map((node) => {
+                      if (node.cliId === 'shell' || node.cliId === 'custom') {
+                        return node
+                      }
+                      const nodeEntry = cliById.get(node.cliId)
+                      if (!nodeEntry || nodeEntry.installed) {
+                        return node
+                      }
+                      stagesChanged = true
+                      const target = sIdx === 0 ? fallback : secondaryTarget
+                      return {
+                        ...node,
+                        cliId: target.cliId,
+                        model: target.model,
+                        effort: target.effort
+                      }
+                    })
+                  }))
+                : pane.draft.stages
+              if (needSingleFix || stagesChanged) {
+                nextPanes = {
+                  ...nextPanes,
+                  [paneId]: {
+                    ...pane,
+                    draft: {
+                      ...pane.draft,
+                      ...(needSingleFix
+                        ? {
+                            singleCliId: fallback.cliId,
+                            singleModel: fallback.model,
+                            singleEffort: fallback.effort
+                          }
+                        : {}),
+                      ...(stagesChanged ? { stages: nextStages } : {})
+                    }
+                  }
+                }
+              }
+            }
+          }
+          return {
+            clis: res.clis,
+            clisDetectedAt: res.detectedAt,
+            clisLoading: false,
+            panes: nextPanes
+          }
+        })
         void get().refreshPlannerModelPref()
       } catch (err) {
         set({
@@ -321,6 +412,7 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
             [paneId]: {
               ...currentPane,
               runId,
+              soloThreadId: null,
               draftSyncedFromRunId: keepingSameRun ? currentPane.draftSyncedFromRunId : null
             }
           }
@@ -369,7 +461,10 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
     },
 
     syncSubscriptions: () => syncDesiredRunStreams(subscriptionBridge),
-    disposeAllSubscriptions: () => disposeAllRunStreams(),
+    disposeAllSubscriptions: () => {
+      disposeAllRunStreams()
+      disposeAllSoloStreams()
+    },
 
     openInspector: (target) => {
       set({ inspectorTarget: target })

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import React, { act } from 'react'
+import { act } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
@@ -67,7 +67,8 @@ function makeMockRunSnapshot(
             hardTimeoutMs: 120_000,
             retryPolicy: { maxAutoRetries: 0, backoffMs: 1000 },
             expectedArtifacts: [],
-            contextBudgetBytes: 16_384
+            contextBudgetBytes: 16_384,
+            customCommandRef: null
           }
         ],
         edges: []
@@ -93,13 +94,15 @@ function makeMockRunSnapshot(
         promptOverride: null,
         nativeSessionId: null,
         lastError: null,
+        attemptId: null,
+        forced: false,
         usage: {
           inputTokens: 1200,
           outputTokens: 300,
           durationMs: 2500,
           retryCount: 0
         },
-        startedAt: now,
+        attemptStartedAt: now,
         finishedAt: now
       }
     ]
@@ -295,11 +298,16 @@ describe('Phase 5A-UX simplification: read-only board, default-hidden card tags,
         roundIndex: 1,
         title: '待删历史会话',
         mode: 'dag_workflow',
+        repoPath: null,
         state: 'Blocked',
         needsAttention: true,
+        hasError: false,
         nodeCount: 1,
-        doneCount: 0,
-        errorCount: 0,
+        doneNodeCount: 0,
+        runningNodeCount: 0,
+        errorNodeCount: 0,
+        waitingApprovalCount: 0,
+        pausedNodeCount: 0,
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z'
       }

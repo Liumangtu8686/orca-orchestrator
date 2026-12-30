@@ -1,4 +1,4 @@
-import { spawnSync, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { spawnProcess } from '@orca/process-host'
 import type { ProcessSpec } from '@orca/process-host/process-spec'
 import type { WorkflowCliId } from '../../../../shared/workflow/workflow-types'
@@ -17,91 +17,23 @@ import type {
   ProcessExitProof
 } from './cli-adapter-types'
 import { createAgyAdapter, createCodexAdapter, createKiroAdapter } from './cli-builtin-adapters'
+import { createCursorAdapter, createGrokAdapter } from './cli-grok-cursor-adapters'
+import {
+  MAX_LOG_CHUNK_BYTES,
+  TAIL_LIMIT_CHARS,
+  appendTail,
+  emitLogText,
+  getCachedWindowsJobCtor,
+  isStructuredProtocolJsonObject,
+  killTreeFallback,
+  readWindowsProxyEnv,
+  resolveWindowsJobCtor,
+  stepMarkdownFence,
+  type WindowsJobLike
+} from './cli-process-helpers'
 import { createShellAdapter } from './cli-shell-adapter'
 
-type WindowsJobLike = {
-  readonly assignedBeforeRun: boolean
-  spawnContained(spec: ProcessSpec): ChildProcess
-  terminate(): boolean
-}
-
-type WindowsJobCtor = { create(): WindowsJobLike | null }
-
-let cachedJobCtor: WindowsJobCtor | null | undefined
-
-async function resolveWindowsJobCtor(): Promise<WindowsJobCtor | null> {
-  if (cachedJobCtor !== undefined) {
-    return cachedJobCtor
-  }
-  if (process.platform !== 'win32') {
-    cachedJobCtor = null
-    return null
-  }
-  try {
-    const mod = await import('../../../windows/windows-kill-on-close-job')
-    cachedJobCtor = (mod.WindowsKillOnCloseJob as WindowsJobCtor | undefined) ?? null
-  } catch {
-    cachedJobCtor = null
-  }
-  return cachedJobCtor
-}
-
-export const MAX_LOG_CHUNK_BYTES = 32 * 1024
-const TAIL_LIMIT_CHARS = 8192
-
-function splitUtf8Chunks(text: string, maxBytes = MAX_LOG_CHUNK_BYTES): string[] {
-  if (Buffer.byteLength(text, 'utf8') <= maxBytes) {
-    return [text]
-  }
-  const chunks: string[] = []
-  let start = 0
-  while (start < text.length) {
-    let end = Math.min(text.length, start + maxBytes)
-    while (end > start && Buffer.byteLength(text.slice(start, end), 'utf8') > maxBytes) {
-      end -= Math.max(1, Math.floor((end - start) / 4))
-    }
-    chunks.push(text.slice(start, end))
-    start = end
-  }
-  return chunks
-}
-
-function appendTail(current: string, addition: string, limit = TAIL_LIMIT_CHARS): string {
-  const combined = current + addition
-  return combined.length <= limit ? combined : combined.slice(-limit)
-}
-
-function readWindowsProxyEnv(baseEnv: NodeJS.ProcessEnv): Record<string, string> {
-  const merged: Record<string, string> = {}
-  for (const [k, v] of Object.entries(baseEnv)) {
-    if (v !== undefined) {
-      merged[k] = v
-    }
-  }
-  merged.NO_COLOR = merged.NO_COLOR ?? '1'
-  merged.CI = merged.CI ?? 'true'
-  return merged
-}
-
-function killTreeFallback(pid: number, rootAlreadyClosed: boolean): ProcessExitProof {
-  if (rootAlreadyClosed) {
-    // Once root exited without a Windows Job, descendants may have been reparented and cannot be proven dead.
-    return 'unproven'
-  }
-  if (process.platform === 'win32') {
-    const res = spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], {
-      stdio: 'ignore',
-      windowsHide: true
-    })
-    return res.status === 0 ? 'verified_tree_taskkill' : 'unproven'
-  }
-  try {
-    process.kill(-pid, 'SIGKILL')
-    return 'verified_tree_taskkill'
-  } catch {
-    return 'unproven'
-  }
-}
+export { MAX_LOG_CHUNK_BYTES }
 
 export class CliAdapterRegistry {
   private readonly builtIn = new Map<WorkflowCliId, CliAdapter>()
@@ -111,6 +43,8 @@ export class CliAdapterRegistry {
     this.builtIn.set('codex', createCodexAdapter())
     this.builtIn.set('agy', createAgyAdapter())
     this.builtIn.set('kiro', createKiroAdapter())
+    this.builtIn.set('grok', createGrokAdapter())
+    this.builtIn.set('cursor', createCursorAdapter())
     this.builtIn.set('shell', createShellAdapter())
   }
 
@@ -204,6 +138,7 @@ function launchContainedProcess(
     ...(process.platform !== 'win32' ? { detached: true } : {})
   }
 
+  const cachedJobCtor = getCachedWindowsJobCtor()
   if (process.platform === 'win32' && cachedJobCtor) {
     try {
       job = cachedJobCtor.create()
@@ -262,6 +197,8 @@ function launchContainedProcess(
   const orderedSegments: string[] = []
   let pendingPlainLines: string[] = []
   let lastEventText: string | null = null
+  let fallbackAssistantText: string | null = null
+  let protocolError: string | null = null
   let hadResultEventWithEmptyText = false
   const deniedActions: string[] = []
   let structuredProtocolSeen = false
@@ -284,21 +221,9 @@ function launchContainedProcess(
   }
 
   const updateFenceState = (trimmedLine: string): boolean => {
-    const m = /^(`{3,}|~{3,})(.*)$/.exec(trimmedLine)
-    if (!m) {
-      return false
-    }
-    const marker = m[1]
-    const rest = m[2].trim()
-    if (!activeFence) {
-      activeFence = { char: marker[0], len: marker.length }
-      return true
-    }
-    if (marker[0] === activeFence.char && marker.length >= activeFence.len && rest === '') {
-      activeFence = null
-      return true
-    }
-    return false
+    const res = stepMarkdownFence(activeFence, trimmedLine)
+    activeFence = res.next
+    return res.toggled
   }
 
   const applyParsedLine = (
@@ -324,9 +249,22 @@ function launchContainedProcess(
         const trimmedMsg = parsed.assistantText.trim()
         if (trimmedMsg && trimmedMsg !== lastEventText) {
           flushPlainLines()
-          orderedSegments.push(trimmedMsg)
+          if (lastEventText && trimmedMsg.startsWith(lastEventText) && orderedSegments.length > 0) {
+            orderedSegments[orderedSegments.length - 1] = trimmedMsg
+          } else {
+            orderedSegments.push(trimmedMsg)
+          }
           lastEventText = trimmedMsg
+          if (adapter.supportsStructuredStream && stream === 'stdout') {
+            emitLogText(req.onLogChunk, 'stdout', parsed.assistantText)
+          }
         }
+      }
+      if (parsed.fallbackAssistantText?.trim()) {
+        fallbackAssistantText = parsed.fallbackAssistantText.trim()
+      }
+      if (parsed.protocolError?.trim()) {
+        protocolError = parsed.protocolError.trim()
       }
       if (parsed.usage) {
         if (typeof parsed.usage.inputTokens === 'number') {
@@ -373,14 +311,18 @@ function launchContainedProcess(
       }
       return
     }
+    if (isStructuredProtocolJsonObject(trimmed)) {
+      structuredProtocolSeen = true
+      return
+    }
     if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
       try {
         JSON.parse(trimmed)
-        // Complete valid JSON not recognized by adapter.parseLine as a protocol event: keep as prose.
         pendingPlainLines.push(rawLine)
+        emitLogText(req.onLogChunk, 'stdout', `${rawLine}\n`)
         return
       } catch {
-        // Malformed/truncated JSON line; fall through to truncated-protocol check.
+        // Fall through to truncated-protocol check.
       }
     }
     if (isTruncatedProtocolFragment(trimmed)) {
@@ -388,6 +330,7 @@ function launchContainedProcess(
       return
     }
     pendingPlainLines.push(rawLine)
+    emitLogText(req.onLogChunk, 'stdout', `${rawLine}\n`)
   }
 
   const destroyPipes = (): void => {
@@ -445,8 +388,8 @@ function launchContainedProcess(
     } else {
       rawStderrTail = appendTail(rawStderrTail, chunk, tailLimitChars)
     }
-    for (const part of splitUtf8Chunks(chunk)) {
-      req.onLogChunk(stream, part)
+    if (!adapter.supportsStructuredStream || stream === 'stderr') {
+      emitLogText(req.onLogChunk, stream, chunk)
     }
     bufferRef.text += chunk
     const lines = bufferRef.text.split(/\r?\n/)
@@ -508,7 +451,18 @@ function launchContainedProcess(
       destroyPipes()
       void spec.cleanup?.().catch(() => {})
       void req.onCleanup?.().catch(() => {})
-      const streamCombined = orderedSegments.join('\n\n').trim()
+      let effectiveExitCode = exitCode
+      if (protocolError) {
+        rawStderrTail = appendTail(rawStderrTail, `\n${protocolError}`, tailLimitChars)
+        if (effectiveExitCode === 0) {
+          effectiveExitCode = 1
+        }
+      }
+      const streamCombined = (
+        orderedSegments.join('\n\n').trim() ||
+        fallbackAssistantText ||
+        ''
+      ).trim()
       let rawAssistant: string
       if (adapter.supportsStructuredStream) {
         if (streamCombined) {
@@ -538,7 +492,7 @@ function launchContainedProcess(
         ? fullAssistantText.slice(0, maxSummaryChars)
         : buildBoundedSummaryPreservingTail(fullAssistantText, maxSummaryChars)
       resolve({
-        exitCode,
+        exitCode: effectiveExitCode,
         timedOut,
         ...(silentTimedOut ? { silentTimedOut: true } : {}),
         cancelled,

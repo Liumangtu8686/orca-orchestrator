@@ -22,8 +22,8 @@ function resolveOnlineAiCli(
   preferred?: WorkflowCliId
 ): { cliId: WorkflowCliId; model: string | null; effort: 'low' | 'medium' | 'high' | null } {
   const candidates: WorkflowCliId[] = preferred
-    ? [preferred, 'codex', 'kiro', 'agy']
-    : ['codex', 'kiro', 'agy']
+    ? [preferred, 'codex', 'kiro', 'agy', 'grok', 'cursor']
+    : ['codex', 'kiro', 'agy', 'grok', 'cursor']
   for (const id of candidates) {
     if (id === 'shell' || id === 'custom') {
       continue

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import type {
   CliRadarEntry,
@@ -10,95 +10,12 @@ import {
   normalizeEffortForModel,
   resolveModelSupportedEfforts
 } from '../../../../../shared/workflow/workflow-effort'
-import { cliDisplayName, effortMenuLabelZh, effortShortLabelZh } from './status-helpers'
-
-const FALLBACK_CLIS: CliRadarEntry[] = [
-  {
-    id: 'codex',
-    name: 'OpenAI Codex CLI',
-    primary: true,
-    installed: true,
-    online: true,
-    status: 'online',
-    command: 'codex',
-    executable: null,
-    version: null,
-    authDetail: null,
-    capabilitiesSource: 'declared_profile',
-    capabilities: {
-      nonInteractive: true,
-      streamingJson: true,
-      readonlySupported: true,
-      interruptVerified: false
-    },
-    adapterRegistered: true,
-    latencyMs: 0,
-    availableModels: [
-      { id: 'gpt-6-luna', label: 'gpt-6-luna', defaultEffort: 'medium' },
-      { id: 'gpt-5.6-luna', label: 'gpt-5.6-luna', defaultEffort: 'medium' }
-    ],
-    defaultModel: 'gpt-6-luna',
-    supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    effortSupport: 'full'
-  },
-  {
-    id: 'kiro',
-    name: 'Kiro CLI',
-    primary: false,
-    installed: true,
-    online: true,
-    status: 'online',
-    command: 'kiro-cli',
-    executable: null,
-    version: null,
-    authDetail: null,
-    capabilitiesSource: 'declared_profile',
-    capabilities: {
-      nonInteractive: true,
-      streamingJson: true,
-      readonlySupported: true,
-      interruptVerified: false
-    },
-    adapterRegistered: true,
-    latencyMs: 0,
-    availableModels: [
-      { id: 'auto', label: 'auto', supportedEfforts: [] },
-      { id: 'claude-sonnet-4.5', label: 'claude-sonnet-4.5' },
-      { id: 'claude-haiku-4.5', label: 'claude-haiku-4.5', supportedEfforts: [] }
-    ],
-    defaultModel: 'auto',
-    supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    effortSupport: 'model_dependent'
-  },
-  {
-    id: 'agy',
-    name: 'Antigravity CLI',
-    primary: true,
-    installed: true,
-    online: false,
-    status: 'unauthenticated',
-    command: 'agy',
-    executable: null,
-    version: null,
-    authDetail: null,
-    capabilitiesSource: 'declared_profile',
-    capabilities: {
-      nonInteractive: true,
-      streamingJson: true,
-      readonlySupported: true,
-      interruptVerified: false
-    },
-    adapterRegistered: true,
-    latencyMs: 0,
-    availableModels: [
-      { id: 'gemini-3.5-pro', label: 'gemini-3.5-pro' },
-      { id: 'gemini-3.5-flash', label: 'gemini-3.5-flash' }
-    ],
-    defaultModel: 'gemini-3.5-pro',
-    supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    effortSupport: 'full'
-  }
-]
+import {
+  cliDisplayName,
+  effortMenuLabelZh,
+  effortShortLabelZh,
+  isInstalledRegisteredAiCli
+} from './status-helpers'
 
 type ModelEffortPopoverProps = {
   clis: CliRadarEntry[]
@@ -145,18 +62,36 @@ export function ModelEffortPopover({
   const [open, setOpen] = useState(false)
   const [selectedCliId, setSelectedCliId] = useState<string>(lockedCliId ?? cliId)
   const [cascadedModelId, setCascadedModelId] = useState<string | null>(null)
+  const [modelFilter, setModelFilter] = useState('')
   const rootRef = useRef<HTMLDivElement | null>(null)
 
-  const list = useMemo(() => {
-    const usable = clis.filter(
-      (c) =>
-        c.adapterRegistered && c.id !== 'shell' && c.id !== 'custom' && (!onlineOnly || c.online)
-    )
-    if (usable.length > 0) {
-      return usable
+  const installedList = useMemo(() => {
+    const installed = clis.filter(isInstalledRegisteredAiCli)
+    if (!onlineOnly) {
+      return installed
     }
-    return onlineOnly ? FALLBACK_CLIS.filter((c) => c.online) : FALLBACK_CLIS
+    const online = installed.filter((c) => c.online)
+    return online.length > 0 ? online : installed
   }, [clis, onlineOnly])
+
+  const currentRadarEntry = useMemo(() => clis.find((c) => c.id === cliId) ?? null, [clis, cliId])
+  const isCurrentCliMissing = Boolean(
+    clis.length > 0 &&
+    cliId !== 'shell' &&
+    cliId !== 'custom' &&
+    currentRadarEntry &&
+    !currentRadarEntry.installed
+  )
+
+  const list = useMemo(() => {
+    if (installedList.length > 0) {
+      return installedList
+    }
+    if (currentRadarEntry && !currentRadarEntry.installed) {
+      return [currentRadarEntry]
+    }
+    return []
+  }, [installedList, currentRadarEntry])
 
   useEffect(() => {
     if (disabled) {
@@ -174,9 +109,12 @@ export function ModelEffortPopover({
   useEffect(() => {
     if (!open) {
       setCascadedModelId(null)
+      setModelFilter('')
       return
     }
-    setSelectedCliId(lockedCliId ?? cliId)
+    const preferredTab =
+      lockedCliId ?? (list.some((c) => c.id === cliId) ? cliId : (list[0]?.id ?? cliId))
+    setSelectedCliId(preferredTab)
     const onPointerDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false)
@@ -194,17 +132,36 @@ export function ModelEffortPopover({
       document.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [open, cliId, lockedCliId])
+  }, [open, cliId, lockedCliId, list])
 
   const activeEntry = list.find((c) => c.id === (lockedCliId ?? selectedCliId)) ?? list[0]
-  const currentEntry = list.find((c) => c.id === cliId) ?? list[0]
-  const effectiveCliId = (onlineOnly && currentEntry ? currentEntry.id : cliId) as WorkflowCliId
+  const currentEntry = list.find((c) => c.id === cliId) ?? currentRadarEntry ?? list[0]
+  const effectiveCliId = (
+    !isCurrentCliMissing && onlineOnly && currentEntry ? currentEntry.id : cliId
+  ) as WorkflowCliId
   const displayModel = model || currentEntry?.defaultModel || '默认'
   const triggerEffortZh = effortShortLabelZh(effort)
-  const effectiveDisabled = disabled || list.length === 0
-  const fullTooltip = `${cliDisplayName(effectiveCliId)} · ${displayModel}${
+  const effectiveDisabled = disabled || (list.length === 0 && !onRefreshClis)
+  const fullTooltip = `${cliDisplayName(effectiveCliId)}${isCurrentCliMissing ? '（本机未安装）' : ''} · ${displayModel}${
     triggerEffortZh ? ` · ${triggerEffortZh}` : ''
   }`
+
+  const showModelSearch = Boolean(activeEntry && activeEntry.availableModels.length > 10)
+  const filteredModels = useMemo(() => {
+    if (!activeEntry) {
+      return []
+    }
+    const q = modelFilter.trim().toLowerCase()
+    if (!q) {
+      return activeEntry.availableModels
+    }
+    return activeEntry.availableModels.filter(
+      (m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q)
+    )
+  }, [activeEntry, modelFilter])
+  const useScrollableList = Boolean(
+    activeEntry && (activeEntry.availableModels.length > 10 || activeEntry.effortSupport === 'none')
+  )
 
   return (
     <div ref={rootRef} className="relative inline-flex">
@@ -231,11 +188,19 @@ export function ModelEffortPopover({
           <span
             className={cn(
               'h-1.5 w-1.5 rounded-full',
-              currentEntry?.online ? 'bg-[#10B981]' : 'bg-[#71717A]'
+              isCurrentCliMissing
+                ? 'bg-[#F59E0B]'
+                : currentEntry?.online
+                  ? 'bg-[#10B981]'
+                  : 'bg-[#71717A]'
             )}
           />
         )}
-        <span className="font-medium text-[#F4F4F5]">{cliDisplayName(effectiveCliId)}</span>
+        <span className="font-medium text-[#F4F4F5]">
+          {clis.length === 0 && clisLoading
+            ? '探测模型中…'
+            : `${cliDisplayName(effectiveCliId)}${isCurrentCliMissing ? '（本机未安装）' : ''}`}
+        </span>
         {!compactModel ? (
           <>
             <span className="text-[#52525B]">·</span>
@@ -253,11 +218,11 @@ export function ModelEffortPopover({
         ) : null}
       </button>
 
-      {open && !effectiveDisabled && activeEntry ? (
+      {open && !effectiveDisabled ? (
         <div
           data-testid="model-effort-popover"
           className={cn(
-            'orca-orch-elevated absolute z-50 w-[264px] rounded-xl p-1.5',
+            'orca-orch-elevated absolute z-50 w-[280px] rounded-xl p-1.5',
             align === 'right' ? 'right-0' : 'left-0',
             placement === 'down' ? 'top-full mt-1.5' : 'bottom-full mb-2'
           )}
@@ -270,11 +235,19 @@ export function ModelEffortPopover({
               {headerHint}
             </div>
           ) : null}
+          {isCurrentCliMissing ? (
+            <div
+              data-testid="model-effort-missing-cli-hint"
+              className="mb-1.5 rounded-md border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2 py-1 text-[10.5px] leading-snug text-[#FCD34D]"
+            >
+              当前引用的 {cliDisplayName(cliId)} 本机未安装，请选择下方已安装的执行器。
+            </div>
+          ) : null}
           {/* Compact Top CLI Segmented Switch + Refresh */}
           <div className="mb-1.5 flex items-center justify-between gap-1 border-b border-white/[0.08] pb-1.5">
-            <div className="flex flex-1 items-center gap-0.5 rounded-lg bg-[#0F0F11] p-0.5">
+            <div className="flex flex-1 flex-wrap items-center gap-0.5 rounded-lg bg-[#0F0F11] p-0.5">
               {list.map((entry) => {
-                const active = entry.id === activeEntry.id
+                const active = entry.id === activeEntry?.id
                 const tabLocked = Boolean(lockedCliId && entry.id !== lockedCliId)
                 return (
                   <button
@@ -289,9 +262,10 @@ export function ModelEffortPopover({
                       }
                       setSelectedCliId(entry.id)
                       setCascadedModelId(null)
+                      setModelFilter('')
                     }}
                     className={cn(
-                      'flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 text-[11.5px] transition-colors',
+                      'flex min-w-[64px] flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 text-[11.5px] transition-colors',
                       active
                         ? 'bg-[#232327] font-medium text-[#F4F4F5]'
                         : tabLocked
@@ -309,10 +283,18 @@ export function ModelEffortPopover({
                             : 'bg-[#52525B]'
                       )}
                     />
-                    <span className="truncate">{cliDisplayName(entry.id)}</span>
+                    <span className="truncate">
+                      {cliDisplayName(entry.id)}
+                      {!entry.installed ? '（未安装）' : ''}
+                    </span>
                   </button>
                 )
               })}
+              {list.length === 0 ? (
+                <span className="px-2 py-1 text-[11px] text-[#71717A]">
+                  {clisLoading ? '正在探测本机执行器…' : '本机暂无已安装的 AI 执行器'}
+                </span>
+              ) : null}
             </div>
             {onRefreshClis ? (
               <button
@@ -337,118 +319,146 @@ export function ModelEffortPopover({
             </div>
           ) : null}
 
+          {showModelSearch ? (
+            <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0F0F11] px-2 py-1">
+              <Search size={11} className="shrink-0 text-[#71717A]" aria-hidden />
+              <input
+                type="text"
+                data-testid="model-filter-input"
+                value={modelFilter}
+                onChange={(e) => setModelFilter(e.target.value)}
+                placeholder={`筛选 ${activeEntry ? cliDisplayName(activeEntry.id) : ''} 模型…`}
+                className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[#F4F4F5] placeholder:text-[#52525B] focus:outline-none"
+              />
+            </div>
+          ) : null}
+
           {/* Narrow Sans-Serif Single-Column Model List with Right Cascading Effort Flyout */}
-          <div className="flex flex-col gap-0.5">
-            {activeEntry.availableModels.map((m) => {
-              const isSelected = cliId === activeEntry.id && displayModel === m.id
-              const modelEfforts = resolveModelSupportedEfforts(activeEntry, m.id)
-              const supportsEffort = modelEfforts.length > 0
-              const showFlyout = supportsEffort && cascadedModelId === m.id
-              const shownEffortZh = supportsEffort
-                ? effortShortLabelZh(isSelected ? effort : (m.defaultEffort ?? null))
-                : ''
+          {activeEntry ? (
+            <div
+              className={cn(
+                'flex flex-col gap-0.5',
+                useScrollableList && 'max-h-[280px] overflow-y-auto scrollbar-sleek'
+              )}
+            >
+              {filteredModels.map((m) => {
+                const isSelected = cliId === activeEntry.id && displayModel === m.id
+                const modelEfforts = resolveModelSupportedEfforts(activeEntry, m.id)
+                const supportsEffort = modelEfforts.length > 0
+                const showFlyout = supportsEffort && cascadedModelId === m.id
+                const shownEffortZh = supportsEffort
+                  ? effortShortLabelZh(isSelected ? effort : (m.defaultEffort ?? null))
+                  : ''
 
-              return (
-                <div
-                  key={m.id}
-                  className="relative"
-                  onMouseEnter={() => setCascadedModelId(supportsEffort ? m.id : null)}
-                  onMouseLeave={() => setCascadedModelId((cur) => (cur === m.id ? null : cur))}
-                >
+                return (
                   <div
-                    className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors',
-                      isSelected || showFlyout
-                        ? 'bg-[#232327] text-[#F4F4F5]'
-                        : 'text-[#D4D4D8] hover:bg-[#1C1C1F]'
-                    )}
+                    key={m.id}
+                    className="relative"
+                    onMouseEnter={() => setCascadedModelId(supportsEffort ? m.id : null)}
+                    onMouseLeave={() => setCascadedModelId((cur) => (cur === m.id ? null : cur))}
                   >
-                    <button
-                      type="button"
-                      data-testid={`model-option-${activeEntry.id}-${m.id}`}
-                      onClick={() => {
-                        onChange({
-                          cliId: activeEntry.id as WorkflowCliId,
-                          model: m.id,
-                          effort: normalizeEffortForModel(activeEntry, m.id, effort)
-                        })
-                        setOpen(false)
-                      }}
-                      className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                    >
-                      <span className="truncate font-sans">{m.label}</span>
-                      {shownEffortZh ? (
-                        <span className="shrink-0 text-[11px] text-[#71717A]">{shownEffortZh}</span>
-                      ) : null}
-                    </button>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      {isSelected ? <Check size={12} className="text-[#F4F4F5]" /> : null}
-                      {supportsEffort ? (
-                        <button
-                          type="button"
-                          aria-label={`选择 ${m.label} 推理强度`}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setCascadedModelId((cur) => (cur === m.id ? null : m.id))
-                          }}
-                          className="rounded p-0.5 text-[#71717A] hover:text-[#F4F4F5]"
-                        >
-                          <ChevronRight size={12} />
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {showFlyout ? (
                     <div
-                      data-testid={`effort-submenu-${m.id}`}
                       className={cn(
-                        'orca-orch-elevated absolute top-0 z-50 w-[144px] rounded-xl p-1',
-                        align === 'right' ? 'right-full mr-1.5' : 'left-full ml-1.5'
+                        'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors',
+                        isSelected || showFlyout
+                          ? 'bg-[#232327] text-[#F4F4F5]'
+                          : 'text-[#D4D4D8] hover:bg-[#1C1C1F]'
                       )}
                     >
-                      {/* Invisible pointer hover bridge between main list and flyout */}
-                      <div
-                        className={cn(
-                          'absolute top-0 h-full w-2',
-                          align === 'right' ? '-right-2' : '-left-2'
-                        )}
-                        aria-hidden
-                      />
-                      {([null, ...modelEfforts] as WorkflowEffort[]).map((level) => {
-                        const activeEffort = isSelected && effort === level
-                        return (
+                      <button
+                        type="button"
+                        data-testid={`model-option-${activeEntry.id}-${m.id}`}
+                        onClick={() => {
+                          onChange({
+                            cliId: activeEntry.id as WorkflowCliId,
+                            model: m.id,
+                            effort: normalizeEffortForModel(activeEntry, m.id, effort)
+                          })
+                          setOpen(false)
+                        }}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                      >
+                        <span className="truncate font-sans">{m.label}</span>
+                        {shownEffortZh ? (
+                          <span className="shrink-0 text-[11px] text-[#71717A]">
+                            {shownEffortZh}
+                          </span>
+                        ) : null}
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        {isSelected ? <Check size={12} className="text-[#F4F4F5]" /> : null}
+                        {supportsEffort ? (
                           <button
-                            key={level ?? 'default'}
                             type="button"
-                            data-testid={`effort-option-${level ?? 'default'}`}
-                            onClick={() => {
-                              onChange({
-                                cliId: activeEntry.id as WorkflowCliId,
-                                model: m.id,
-                                effort: level
-                              })
-                              setOpen(false)
+                            aria-label={`选择 ${m.label} 推理强度`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setCascadedModelId((cur) => (cur === m.id ? null : m.id))
                             }}
-                            className={cn(
-                              'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
-                              activeEffort
-                                ? 'bg-[#232327] font-medium text-[#F4F4F5]'
-                                : 'text-[#D4D4D8] hover:bg-[#1C1C1F]'
-                            )}
+                            className="rounded p-0.5 text-[#71717A] hover:text-[#F4F4F5]"
                           >
-                            <span>{effortMenuLabelZh(level)}</span>
-                            {activeEffort ? <Check size={12} className="text-[#F4F4F5]" /> : null}
+                            <ChevronRight size={12} />
                           </button>
-                        )
-                      })}
+                        ) : null}
+                      </div>
                     </div>
-                  ) : null}
+
+                    {showFlyout ? (
+                      <div
+                        data-testid={`effort-submenu-${m.id}`}
+                        className={cn(
+                          'orca-orch-elevated absolute top-0 z-50 w-[144px] rounded-xl p-1',
+                          align === 'right' ? 'right-full mr-1.5' : 'left-full ml-1.5'
+                        )}
+                      >
+                        {/* Invisible pointer hover bridge between main list and flyout */}
+                        <div
+                          className={cn(
+                            'absolute top-0 h-full w-2',
+                            align === 'right' ? '-right-2' : '-left-2'
+                          )}
+                          aria-hidden
+                        />
+                        {([null, ...modelEfforts] as WorkflowEffort[]).map((level) => {
+                          const activeEffort = isSelected && effort === level
+                          return (
+                            <button
+                              key={level ?? 'default'}
+                              type="button"
+                              data-testid={`effort-option-${level ?? 'default'}`}
+                              onClick={() => {
+                                onChange({
+                                  cliId: activeEntry.id as WorkflowCliId,
+                                  model: m.id,
+                                  effort: level
+                                })
+                                setOpen(false)
+                              }}
+                              className={cn(
+                                'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                                activeEffort
+                                  ? 'bg-[#232327] font-medium text-[#F4F4F5]'
+                                  : 'text-[#D4D4D8] hover:bg-[#1C1C1F]'
+                              )}
+                            >
+                              <span>{effortMenuLabelZh(level)}</span>
+                              {activeEffort ? <Check size={12} className="text-[#F4F4F5]" /> : null}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })}
+              {filteredModels.length === 0 ? (
+                <div className="px-2.5 py-2 text-center text-[11px] text-[#71717A]">
+                  未找到匹配的模型
                 </div>
-              )
-            })}
-          </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

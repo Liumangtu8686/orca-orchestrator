@@ -205,16 +205,18 @@ export function ComposerCapsule({
           data-testid={`${testIdPrefix}-input`}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
-            if (
-              disabled ||
-              e.nativeEvent.isComposing ||
-              e.keyCode === 229 ||
-              planning ||
-              submitting
-            ) {
+            if (disabled || planning || submitting) {
               return
             }
-            if (effectiveShortcut === 'enter' && e.key === 'Enter' && !e.shiftKey) {
+            const plainEnter =
+              !e.nativeEvent.isComposing &&
+              e.keyCode !== 229 &&
+              (e.key === 'Enter' || e.key === 'NumpadEnter') &&
+              !e.shiftKey &&
+              !e.altKey &&
+              !e.ctrlKey &&
+              !e.metaKey
+            if (effectiveShortcut === 'enter' && plainEnter) {
               e.preventDefault()
               onSubmit()
             } else if (
@@ -247,6 +249,7 @@ export function ComposerCapsule({
 
             {mode === 'single_chat' && onModelChange ? (
               <ModelEffortPopover
+                triggerTestId={`${testIdPrefix}-model-trigger`}
                 clis={clis}
                 clisLoading={clisLoading}
                 onRefreshClis={onRefreshClis}
@@ -316,7 +319,7 @@ export function ComposerCapsule({
                 disabled={disabled || submitting || (!allowEmptySubmit && !value.trim())}
                 data-testid={`${testIdPrefix}-submit-btn`}
                 onClick={onSubmit}
-                className="orca-orch-cta inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs"
+                className="orca-orch-cta inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {submitKind === 'plan_dag' ? (
                   <Sparkles size={12} aria-hidden />

@@ -440,7 +440,8 @@ describe('Phase 3.5.1 diff parser, smart apply default, zero-change guard, and m
       throw new Error(`Unexpected RPC: ${method}`)
     })
     const transport: WorkflowRpcTransport = {
-      call: (m, p) => callMock(m, p as Record<string, unknown>),
+      call: ((m: WorkflowRpcMethod, p: unknown) =>
+        callMock(m, p as Record<string, unknown>)) as WorkflowRpcTransport['call'],
       subscribeEvents: async () => ({ unsubscribe: () => undefined })
     }
     setWorkflowRpcTransport(transport)

@@ -12,7 +12,7 @@ import { probeCliModelCatalog } from './cli-model-probe'
 
 const RADAR_SCHEMA_VERSION = '1.1.0'
 const CACHE_TTL_MS = 60_000
-const PROBE_TIMEOUT_MS = 6000
+const PROBE_TIMEOUT_MS = 15_000
 const SEMVER_RE = /\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/
 
 type CliRadarSpec = {
@@ -130,16 +130,32 @@ const CLI_RADAR_SPECS: CliRadarSpec[] = [
     }
   },
   {
-    id: 'cursor',
-    name: 'Cursor Agent CLI',
-    commands: ['cursor-agent', 'agent'],
-    primary: false,
+    id: 'grok',
+    name: 'Grok Build CLI',
+    commands: ['grok'],
+    primary: true,
     versionArgs: ['--version'],
+    authArgs: ['models'],
     authEnvVars: [],
     declaredCapabilities: {
       nonInteractive: true,
       streamingJson: true,
-      readonlySupported: false,
+      readonlySupported: true,
+      interruptVerified: false
+    }
+  },
+  {
+    id: 'cursor',
+    name: 'Cursor Agent CLI',
+    commands: ['cursor-agent'],
+    primary: true,
+    versionArgs: ['--version'],
+    authArgs: ['status'],
+    authEnvVars: [],
+    declaredCapabilities: {
+      nonInteractive: true,
+      streamingJson: true,
+      readonlySupported: true,
       interruptVerified: false
     }
   }
@@ -180,28 +196,39 @@ async function runProbeCommand(
   executable: string,
   args: string[]
 ): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
-  try {
-    const res = await runProcess({
-      program: executable,
-      args,
-      timeoutMs: PROBE_TIMEOUT_MS,
-      maxOutputBytes: 256 * 1024,
-      env: { ...process.env, NO_COLOR: '1', CI: 'true' }
-    })
-    return {
-      exitCode: res.code,
-      stdout: res.stdout,
-      stderr: res.stderr,
-      timedOut: res.timedOut
-    }
-  } catch (err) {
-    return {
-      exitCode: null,
-      stdout: '',
-      stderr: err instanceof Error ? err.message : String(err),
-      timedOut: false
+  const execOnce = async () => {
+    try {
+      const res = await runProcess({
+        program: executable,
+        args,
+        timeoutMs: PROBE_TIMEOUT_MS,
+        maxOutputBytes: 256 * 1024,
+        env: { ...process.env, NO_COLOR: '1', CI: 'true' }
+      })
+      return {
+        exitCode: res.code,
+        stdout: res.stdout,
+        stderr: res.stderr,
+        timedOut: res.timedOut
+      }
+    } catch (err) {
+      return {
+        exitCode: null,
+        stdout: '',
+        stderr: err instanceof Error ? err.message : String(err),
+        timedOut: false
+      }
     }
   }
+  const first = await execOnce()
+  if (
+    first.exitCode !== 0 &&
+    !first.timedOut &&
+    /socket disconnected|ECONNRESET|TLS connection/i.test(`${first.stdout}\n${first.stderr}`)
+  ) {
+    return execOnce()
+  }
+  return first
 }
 
 async function loadVerifiedProfiles(): Promise<Record<string, VerifiedProfile>> {

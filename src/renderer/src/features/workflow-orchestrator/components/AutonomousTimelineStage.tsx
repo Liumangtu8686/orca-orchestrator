@@ -3,201 +3,45 @@ import {
   AlertTriangle,
   CheckCircle2,
   ClipboardList,
-  FileDiff,
   GitMerge,
   Loader2,
+  PauseCircle,
+  Play,
+  RotateCcw,
   Square
 } from 'lucide-react'
 import { CommentMarkdownAsync } from '@/components/comment-markdown/comment-markdown-lazy'
 import { cn } from '@/lib/class-names'
-import { extractFinalConclusionPreview } from '../../../../../shared/workflow/workflow-output-sanitizer'
+import { formatFriendlyWorkflowError } from '../../../../../shared/workflow/workflow-error-copy'
 import type {
-  AutonomousStepRecord,
-  NodeRuntimeRecord,
-  WorkflowNodeDetailResult,
-  WorkflowNodeSpec,
+  WorkflowCliId,
+  WorkflowEffort,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
 import {
   hasGitApplyableWorktree,
   pickDefaultApplyNodeId
 } from '../store/orchestrator-draft-helpers'
-import { nodeDetailKey, useWorkflowOrchestratorStore } from '../store/orchestrator-store'
-import type { InspectorTarget, PaneId } from '../store/orchestrator-types'
+import { useWorkflowOrchestratorStore } from '../store/orchestrator-store'
+import type { PaneId } from '../store/orchestrator-types'
+import { AutonomousFollowUpBar } from './AutonomousFollowUpBar'
 import { AutonomousQuestionCard } from './AutonomousQuestionCard'
-import { AutonomousSaveTemplateBar } from './AutonomousSaveTemplateBar'
-import {
-  cliDisplayName,
-  formatDurationMs,
-  nodeStatusDotClass,
-  nodeStatusLabel
-} from './status-helpers'
+import { AutonomousStepBlock } from './AutonomousTimelineSteps'
+import { cliDisplayName } from './status-helpers'
 
 type AutonomousTimelineStageProps = {
   paneId: PaneId
   snapshot: WorkflowRunSnapshot
-}
-
-function AutonomousTaskCard({
-  runId,
-  spec,
-  runtime,
-  detail,
-  onInspect
-}: {
-  runId: string
-  spec: WorkflowNodeSpec
-  runtime: NodeRuntimeRecord | undefined
-  detail: WorkflowNodeDetailResult | undefined
-  onInspect: (target: InspectorTarget) => void
-}): React.JSX.Element {
-  const status = runtime?.status ?? 'Idle'
-  const changedCount =
-    detail?.manifest?.changedFiles.length ??
-    (typeof runtime?.changedFileCount === 'number' ? runtime.changedFileCount : 0)
-  const preview =
-    status === 'Error'
-      ? (runtime?.lastError?.message ?? '执行出错')
-      : extractFinalConclusionPreview(detail?.manifest?.summary ?? '', 220)
-
-  return (
-    <div
-      data-testid={`autonomous-task-card-${spec.nodeId}`}
-      className="orca-orch-elevated flex flex-col gap-2 rounded-xl border border-white/[0.08] bg-[#141416] p-3"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', nodeStatusDotClass(status))} />
-          <span className="truncate text-xs font-medium text-[#F4F4F5]">{spec.title}</span>
-        </div>
-        <button
-          type="button"
-          data-testid={`autonomous-task-inspect-${spec.nodeId}`}
-          onClick={() => onInspect({ runId, nodeId: spec.nodeId })}
-          className="shrink-0 text-[11px] text-[#A1A1AA] transition-colors hover:text-[#F4F4F5]"
-        >
-          查看详情
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#71717A]">
-        <span>
-          {spec.cliId === 'shell'
-            ? '⚙ 命令 · 0 Token'
-            : `${cliDisplayName(spec.cliId)}${spec.model ? ` · ${spec.model}` : ''}`}
-        </span>
-        <span>·</span>
-        <span>{nodeStatusLabel(status)}</span>
-        {runtime && runtime.usage.durationMs > 0 ? (
-          <>
-            <span>·</span>
-            <span>{formatDurationMs(runtime.usage.durationMs)}</span>
-          </>
-        ) : null}
-        {changedCount > 0 ? (
-          <span className="inline-flex items-center gap-1 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-[#D4D4D8]">
-            <FileDiff size={10} aria-hidden />
-            <span>{changedCount} 文件</span>
-          </span>
-        ) : null}
-      </div>
-
-      {preview ? (
-        <div
-          className={cn(
-            'line-clamp-2 text-[11.5px] leading-relaxed',
-            status === 'Error' ? 'text-[#FCA5A5]' : 'text-[#A1A1AA]'
-          )}
-        >
-          {preview}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-function AutonomousStepBlock({
-  step,
-  snapshot,
-  specById,
-  runtimeById,
-  nodeDetailsByKey,
-  onInspect
-}: {
-  step: AutonomousStepRecord
-  snapshot: WorkflowRunSnapshot
-  specById: ReadonlyMap<string, WorkflowNodeSpec>
-  runtimeById: ReadonlyMap<string, NodeRuntimeRecord>
-  nodeDetailsByKey: Record<string, WorkflowNodeDetailResult>
-  onInspect: (target: InspectorTarget) => void
-}): React.JSX.Element | null {
-  if (step.kind === 'dispatch') {
-    const cards = step.nodeIds
-      .map((id) => ({ spec: specById.get(id), runtime: runtimeById.get(id) }))
-      .filter((x): x is { spec: WorkflowNodeSpec; runtime: NodeRuntimeRecord | undefined } =>
-        Boolean(x.spec)
-      )
-    return (
-      <div data-testid={`autonomous-step-${step.stepIndex}`} className="flex flex-col gap-2.5">
-        <div className="flex items-baseline gap-2">
-          <span className="text-xs font-medium text-[#F4F4F5]">
-            第 {step.stepIndex} 步 · {step.title}
-          </span>
-          {cards.length > 1 ? (
-            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-[#A1A1AA]">
-              {cards.length} 项并行
-            </span>
-          ) : null}
-        </div>
-        {step.rationale ? <div className="text-xs text-[#71717A]">{step.rationale}</div> : null}
-        <div
-          className={cn(
-            'grid gap-2.5',
-            cards.length === 1
-              ? 'grid-cols-1'
-              : cards.length === 2
-                ? 'grid-cols-1 sm:grid-cols-2'
-                : 'grid-cols-1 sm:grid-cols-3'
-          )}
-        >
-          {cards.map(({ spec, runtime }) => (
-            <AutonomousTaskCard
-              key={spec.nodeId}
-              runId={snapshot.run.runId}
-              spec={spec}
-              runtime={runtime}
-              detail={nodeDetailsByKey[nodeDetailKey(snapshot.run.runId, spec.nodeId)]}
-              onInspect={onInspect}
-            />
-          ))}
-        </div>
-      </div>
-    )
-  }
-
-  if ((step.kind === 'ask_user' || step.kind === 'breaker_pause') && step.userReply) {
-    const replySummary = [step.userReply.selectedOption, step.userReply.freeText]
-      .filter(Boolean)
-      .join(' · ')
-    return (
-      <div
-        data-testid={`autonomous-step-${step.stepIndex}`}
-        className="flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-[#141416]/60 px-3.5 py-2.5 text-xs"
-      >
-        <div className="text-[#A1A1AA]">
-          第 {step.stepIndex} 步 · {step.title}
-        </div>
-        <div className="text-[#F4F4F5]">已确认：{replySummary}</div>
-      </div>
-    )
-  }
-
-  return null
+  coordinatorModelOverride?: {
+    cliId: WorkflowCliId
+    model: string | null
+    effort: WorkflowEffort
+  } | null
 }
 
 export function AutonomousTimelineStage({
-  paneId,
-  snapshot
+  snapshot,
+  coordinatorModelOverride
 }: AutonomousTimelineStageProps): React.JSX.Element {
   const nodeDetailsByKey = useWorkflowOrchestratorStore((s) => s.nodeDetailsByKey)
   const boardCount = useWorkflowOrchestratorStore(
@@ -209,11 +53,9 @@ export function AutonomousTimelineStage({
   const openApplyModal = useWorkflowOrchestratorStore((s) => s.openApplyModal)
   const cancelRun = useWorkflowOrchestratorStore((s) => s.cancelRun)
   const replyAutonomousQuestion = useWorkflowOrchestratorStore((s) => s.replyAutonomousQuestion)
-  const saveAutonomousRunAsTemplate = useWorkflowOrchestratorStore(
-    (s) => s.saveAutonomousRunAsTemplate
-  )
-  const openTemplateInPlanMode = useWorkflowOrchestratorStore((s) => s.openTemplateInPlanMode)
-
+  const resumeAutonomousRun = useWorkflowOrchestratorStore((s) => s.resumeAutonomousRun)
+  const continueAutonomousRun = useWorkflowOrchestratorStore((s) => s.continueAutonomousRun)
+  const retryAutonomousRun = useWorkflowOrchestratorStore((s) => s.retryAutonomousRun)
   const autonomous = snapshot.autonomous ?? null
   const specById = useMemo(
     () => new Map(snapshot.run.spec.nodes.map((n) => [n.nodeId, n])),
@@ -225,27 +67,39 @@ export function AutonomousTimelineStage({
   )
 
   const stepNum = Math.max(1, autonomous?.currentStepIndex ?? 1)
+  const isPaused = autonomous?.status === 'paused' || snapshot.run.state === 'Paused'
   const isWaitingReply =
-    snapshot.run.state === 'WaitingUserReply' || autonomous?.status === 'waiting_user_reply'
+    !isPaused &&
+    (snapshot.run.state === 'WaitingUserReply' || autonomous?.status === 'waiting_user_reply')
   const isActive = snapshot.run.state === 'Running' || isWaitingReply
   const isFinished = autonomous?.status === 'finished' || snapshot.run.state === 'Completed'
-  const isFailed = autonomous?.status === 'failed' || snapshot.run.state === 'Failed'
+  const isBlocked = snapshot.run.state === 'Blocked'
+  const isFailed = autonomous?.status === 'failed' || snapshot.run.state === 'Failed' || isBlocked
   const isCancelled = autonomous?.status === 'cancelled' || snapshot.run.state === 'Cancelled'
-  const hasEffectiveNodes = snapshot.nodes.some((n) => n.status === 'Done')
   const applyable = hasGitApplyableWorktree(snapshot, nodeDetailsByKey)
   const goalText = snapshot.run.spec.autonomousConfig?.goal || snapshot.run.title
   const replyBusy = Boolean(inFlightActions[`auto_reply:${snapshot.run.runId}`])
+  const resumeBusy = Boolean(inFlightActions[`auto_resume:${snapshot.run.runId}`])
+  const continueBusy = Boolean(inFlightActions[`auto_continue:${snapshot.run.runId}`])
+  const retryBusy = Boolean(inFlightActions[`auto_retry:${snapshot.run.runId}`])
   const cancelBusy = Boolean(inFlightActions[`cancel:${snapshot.run.runId}`])
 
-  const statusSuffix = isWaitingReply
-    ? ' · 等待你的决定'
-    : isFinished
-      ? ' · 已完成'
-      : isFailed
-        ? ' · 已终止'
-        : isCancelled
-          ? ' · 已停止'
-          : ''
+  const friendlyFailureText = formatFriendlyWorkflowError(
+    autonomous?.failureReason || '全自动推进因异常已中断，可点击下方按钮重试或切换模型后继续。',
+    snapshot.run.spec.autonomousConfig?.cliId
+  ).message
+
+  const statusSuffix = isPaused
+    ? ' · 已暂停'
+    : isWaitingReply
+      ? ' · 等待你的决定'
+      : isFinished
+        ? ' · 已完成'
+        : isFailed
+          ? ' · 报错中断'
+          : isCancelled
+            ? ' · 已停止'
+            : ''
 
   return (
     <div
@@ -313,17 +167,19 @@ export function AutonomousTimelineStage({
             {goalText}
           </div>
 
-          {(autonomous?.steps ?? []).map((step) => (
-            <AutonomousStepBlock
-              key={step.stepIndex}
-              step={step}
-              snapshot={snapshot}
-              specById={specById}
-              runtimeById={runtimeById}
-              nodeDetailsByKey={nodeDetailsByKey}
-              onInspect={openInspector}
-            />
-          ))}
+          {(autonomous?.steps ?? [])
+            .filter((step) => !(isFinished && step.kind === 'finish'))
+            .map((step) => (
+              <AutonomousStepBlock
+                key={step.stepIndex}
+                step={step}
+                snapshot={snapshot}
+                specById={specById}
+                runtimeById={runtimeById}
+                nodeDetailsByKey={nodeDetailsByKey}
+                onInspect={openInspector}
+              />
+            ))}
 
           {autonomous?.status === 'deciding' && snapshot.run.state === 'Running' ? (
             <div className="flex items-center gap-2 text-xs text-[#A1A1AA]">
@@ -336,8 +192,37 @@ export function AutonomousTimelineStage({
             <AutonomousQuestionCard
               prompt={autonomous.pendingQuestion}
               submitting={replyBusy}
-              onSubmit={(opt, text) => replyAutonomousQuestion(snapshot.run.runId, opt, text)}
+              onSubmit={(opt, text, intent) =>
+                replyAutonomousQuestion(snapshot.run.runId, opt, text, intent)
+              }
             />
+          ) : null}
+
+          {isPaused ? (
+            <div
+              data-testid="autonomous-paused-card"
+              className="flex items-center justify-between gap-3 rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-4 py-3 text-xs text-[#FCD34D]"
+            >
+              <div className="flex items-center gap-2">
+                <PauseCircle size={14} className="shrink-0" aria-hidden />
+                <span>已暂停推进（0 Token 挂起中），准备好后可随时一键恢复。</span>
+              </div>
+              <button
+                type="button"
+                data-testid="autonomous-resume-btn"
+                disabled={resumeBusy}
+                onClick={() =>
+                  void resumeAutonomousRun(
+                    snapshot.run.runId,
+                    coordinatorModelOverride ?? undefined
+                  )
+                }
+                className="orca-orch-cta inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs disabled:opacity-40"
+              >
+                <Play size={11} aria-hidden />
+                <span>{resumeBusy ? '恢复中…' : '恢复推进'}</span>
+              </button>
+            </div>
           ) : null}
 
           {isFinished && autonomous?.finalSummary ? (
@@ -352,24 +237,16 @@ export function AutonomousTimelineStage({
               <div className="orca-orch-markdown text-[13.5px] text-[#E4E4E7]">
                 <CommentMarkdownAsync content={autonomous.finalSummary} />
               </div>
-              {hasEffectiveNodes ? (
-                <div className="flex items-center justify-end border-t border-white/[0.06] pt-2.5">
-                  <AutonomousSaveTemplateBar
-                    defaultName={snapshot.run.title}
-                    onSave={(name) => saveAutonomousRunAsTemplate(snapshot.run.runId, name)}
-                    onFineTune={(tpl) => openTemplateInPlanMode(paneId, tpl)}
-                  />
-                </div>
-              ) : null}
             </div>
           ) : null}
 
           {isFailed ? (
-            <div className="flex items-start gap-2.5 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-4 py-3 text-xs text-[#FCA5A5]">
+            <div
+              data-testid="autonomous-failed-card"
+              className="flex items-start gap-2.5 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-4 py-3 text-xs text-[#FCA5A5]"
+            >
               <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden />
-              <div className="min-w-0 flex-1">
-                {autonomous?.failureReason || '全自动推进因阻塞已终止。'}
-              </div>
+              <div className="min-w-0 flex-1">{friendlyFailureText}</div>
             </div>
           ) : null}
 
@@ -398,16 +275,62 @@ export function AutonomousTimelineStage({
         </div>
       </div>
 
-      <div className="flex h-10 shrink-0 items-center justify-center border-t border-white/[0.06] bg-[#0A0A0B] px-5 text-xs text-[#71717A]">
-        {isWaitingReply
-          ? '请在上方确认卡片中选择方向并继续'
-          : isActive
-            ? '全自动推进中，随时可点击右上角「停止」终止任务'
-            : isFinished
-              ? '任务已完成 · 可点击「查看详情」回顾任意步骤'
-              : isCancelled
-                ? '已手动停止当前推进'
-                : '本次推进已结束'}
+      <div
+        className={cn(
+          'shrink-0 border-t border-white/[0.06] bg-[#0A0A0B] px-5 text-xs text-[#71717A]',
+          isFinished || isCancelled ? 'py-3' : 'flex h-11 items-center justify-center gap-3'
+        )}
+      >
+        {isPaused ? (
+          <>
+            <span>已暂停推进 · 0 Token 挂起中</span>
+            <button
+              type="button"
+              data-testid="autonomous-footer-resume-btn"
+              disabled={resumeBusy}
+              onClick={() =>
+                void resumeAutonomousRun(snapshot.run.runId, coordinatorModelOverride ?? undefined)
+              }
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-[#F59E0B]/35 bg-[#F59E0B]/15 px-2.5 text-xs font-medium text-[#FCD34D] hover:bg-[#F59E0B]/25 disabled:opacity-40"
+            >
+              <Play size={11} aria-hidden />
+              <span>恢复推进</span>
+            </button>
+          </>
+        ) : isFailed ? (
+          <>
+            <span className="text-[#FCA5A5]">推进因异常中断</span>
+            <button
+              type="button"
+              data-testid="autonomous-footer-retry-btn"
+              disabled={retryBusy}
+              onClick={() =>
+                void retryAutonomousRun(snapshot.run.runId, coordinatorModelOverride ?? undefined)
+              }
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.14] bg-[#1C1C1F] px-2.5 text-xs font-medium text-[#F4F4F5] hover:bg-[#27272B] disabled:opacity-40"
+            >
+              <RotateCcw size={11} aria-hidden />
+              <span>
+                {retryBusy
+                  ? '重试中…'
+                  : coordinatorModelOverride
+                    ? `用 ${cliDisplayName(coordinatorModelOverride.cliId)} 继续重试`
+                    : '重试决策'}
+              </span>
+            </button>
+          </>
+        ) : isWaitingReply ? (
+          '请在上方确认卡片中选择方向并继续'
+        ) : isActive ? (
+          '全自动推进中，随时可点击右上角「停止」终止任务'
+        ) : isFinished || isCancelled ? (
+          <AutonomousFollowUpBar
+            busy={continueBusy}
+            onSend={(message) => continueAutonomousRun(snapshot.run.runId, message)}
+          />
+        ) : (
+          '本次推进已结束'
+        )}
       </div>
     </div>
   )

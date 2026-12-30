@@ -56,9 +56,8 @@ async function resolveNodeWorkspace(args: {
 
   if (spec.workspacePolicy === 'isolated_worktree') {
     if (!run.repoPath || !run.baseCommitSha) {
-      throw new Error(
-        'SCHEMA_VALIDATION_FAILED: isolated_worktree requires Git repoPath/baseCommitSha'
-      )
+      const execCwd = await sandbox.createChatOnlyCwd(run.runId, node.nodeId, node.attemptSeq)
+      return { worktreePath: null, worktreeBranch: null, metaDir, execCwd }
     }
     if (!isResumeSubTurn || !worktreePath) {
       const created = await sandbox.createIsolatedWorktree({
@@ -78,7 +77,8 @@ async function resolveNodeWorkspace(args: {
 
   if (spec.workspacePolicy === 'readonly_base') {
     if (!run.repoPath) {
-      throw new Error('SCHEMA_VALIDATION_FAILED: readonly_base requires repoPath')
+      const execCwd = await sandbox.createChatOnlyCwd(run.runId, node.nodeId, node.attemptSeq)
+      return { worktreePath: null, worktreeBranch: null, metaDir, execCwd }
     }
     return { worktreePath: null, worktreeBranch: null, metaDir, execCwd: run.repoPath }
   }

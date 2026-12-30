@@ -1,4 +1,10 @@
 import React, { useState } from 'react'
+import {
+  foldLiveStreamText,
+  isLiveAttemptStatus,
+  liveRoundLabel,
+  resolveAttemptDurationMs
+} from '../../../../../shared/workflow/blueprint-live-attempt'
 import { Check, Code2, Lock, ShieldAlert, Terminal, Trash2, Users } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { formatFriendlyWorkflowError } from '../../../../../shared/workflow/workflow-error-copy'
@@ -12,6 +18,9 @@ import type {
 } from '../../../../../shared/workflow/workflow-types'
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
 import { cliDisplayName, effortShortLabelZh, formatDurationMs } from './status-helpers'
+import { useLiveClock } from './use-live-clock'
+
+const EMPTY_CHUNKS: readonly string[] = []
 
 type BlueprintNodeCardProps = {
   node: BlueprintNode
@@ -26,6 +35,7 @@ type BlueprintNodeCardProps = {
   onSelect: () => void
   onDelete?: () => void
   onDecideGate: (decision: 'approve' | 'reject', comment: string) => void
+  liveChunks?: readonly string[]
 }
 
 function resolveCardStatusMeta(
@@ -42,10 +52,13 @@ function resolveCardStatusMeta(
     return { label: '已完成', tone: 'done' }
   }
   if (status === 'Running') {
-    return { label: '运行中', tone: 'running' }
+    return { label: liveRoundLabel(runtime?.attemptSeq ?? 1, status) ?? '运行中', tone: 'running' }
   }
   if (status === 'WaitingApproval') {
-    return { label: '待复核', tone: 'gate' }
+    return {
+      label: liveRoundLabel(runtime?.attemptSeq ?? 1, status) ?? '待复核',
+      tone: 'gate'
+    }
   }
   if (status === 'Error') {
     return { label: '未通过', tone: 'error' }
@@ -96,7 +109,8 @@ export function BlueprintNodeCard({
   canDelete = false,
   onSelect,
   onDelete,
-  onDecideGate
+  onDecideGate,
+  liveChunks = EMPTY_CHUNKS
 }: BlueprintNodeCardProps): React.JSX.Element {
   const [comment, setComment] = useState('')
   const isEditMode = viewMode === 'edit'
@@ -111,6 +125,8 @@ export function BlueprintNodeCard({
   const transitioning = Boolean(blueprintState?.transitioning)
   const canReject = Boolean(node.rejectPolicy) && !isBreakerOnNode
 
+  const liveAttempt = Boolean(runtime && isLiveAttemptStatus(runtime.status))
+  const nowMs = useLiveClock(liveAttempt)
   const latestAttempt = !isEditMode
     ? blueprintState?.attempts.findLast((a) => a.nodeId === node.nodeId)
     : undefined
@@ -121,6 +137,7 @@ export function BlueprintNodeCard({
     node.cliId !== 'custom' &&
     clis?.some((c) => c.id === node.cliId && !c.installed)
   )
+  const liveText = liveAttempt ? foldLiveStreamText(liveChunks) : ''
   const rawSummary = !isEditMode
     ? runtime?.status === 'Error'
       ? node.nodeKind === 'ai'
@@ -129,24 +146,38 @@ export function BlueprintNodeCard({
             node.cliId
           ).message
         : (runtime.lastError?.message ?? latestAttempt?.summary ?? '执行未通过')
-      : (detail?.manifest?.summary ?? latestAttempt?.summary ?? '')
+      : liveAttempt
+        ? liveText
+        : (detail?.manifest?.summary ?? latestAttempt?.summary ?? '')
     : ''
   const runPreview = extractFinalConclusionPreview(rawSummary, 84)
   const dutyPreview = isEditMode
     ? formatEditDutySummary(node)
     : runPreview ||
-      (node.nodeKind === 'human_gate'
-        ? '等待人工复核并决定放行或退回'
-        : node.nodeKind === 'shell'
-          ? node.command
-          : '等待上游阶段完成')
+      (liveAttempt
+        ? '本轮输出生成中'
+        : node.nodeKind === 'human_gate'
+          ? '等待人工复核并决定放行或退回'
+          : node.nodeKind === 'shell'
+            ? node.command
+            : '等待上游阶段完成')
 
+  const durationMs =
+    !isEditMode && runtime
+      ? resolveAttemptDurationMs({
+          status: runtime.status,
+          attemptStartedAt: runtime.attemptStartedAt,
+          usageDurationMs: runtime.usage.durationMs,
+          previousDurationMs: latestAttempt?.durationMs ?? 0,
+          nowMs
+        })
+      : 0
   const durationText =
-    !isEditMode && runtime && runtime.usage.durationMs > 0
-      ? formatDurationMs(runtime.usage.durationMs)
-      : !isEditMode && latestAttempt && latestAttempt.durationMs > 0
-        ? formatDurationMs(latestAttempt.durationMs)
-        : ''
+    !isEditMode && runtime && (liveAttempt || durationMs > 0)
+      ? liveAttempt && durationMs < 1000
+        ? '0s'
+        : formatDurationMs(durationMs)
+      : ''
 
   const borderClass = selected
     ? 'border-[#38BDF8] shadow-[0_0_0_1px_rgba(56,189,248,0.55),0_0_20px_rgba(56,189,248,0.16)]'

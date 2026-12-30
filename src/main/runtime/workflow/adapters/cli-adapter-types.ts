@@ -87,6 +87,8 @@ export type CliExecutionHandle = {
 export type CliAdapterParsedLine = {
   isProtocolEvent?: boolean
   assistantText?: string
+  fallbackAssistantText?: string
+  protocolError?: string
   deniedActions?: string[]
   authBlocked?: string
   sessionId?: string
