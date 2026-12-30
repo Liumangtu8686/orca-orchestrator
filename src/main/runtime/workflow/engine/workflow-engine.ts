@@ -20,7 +20,7 @@ import { computeRunLifecycleState } from './workflow-graph-helpers'
 import { recoverWorkflowOnStartup } from './workflow-recovery'
 import { executeWorkflowLaunch } from './workflow-execution'
 import { blueprintNodeAdmissible, prepareBlueprintStage } from '../blueprint/blueprint-scheduler'
-import { promoteCompletedBlueprintOutputs } from '../sandbox/sandbox-output-promoter'
+import { promoteCompletedBlueprintOutputs } from '../sandbox/promotion-settle'
 
 export type EventSubscriber = (event: WorkflowEventRecord) => void
 

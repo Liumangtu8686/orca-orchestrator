@@ -18,6 +18,7 @@ import {
 import { WorkflowControlService } from './engine/workflow-control-service'
 import { WorkflowEngine } from './engine/workflow-engine'
 import { NodeSandboxManager } from './sandbox/node-sandbox-manager'
+import { reclaimWorkflowSandboxes } from './sandbox/sandbox-gc'
 import type {
   WorkflowOrchestrator,
   WorkflowOrchestratorDeps
@@ -149,6 +150,10 @@ export class WorkflowOrchestratorPart implements WorkflowOrchestrator {
         // Periodic background sweep for deferred Windows sandbox cleanups.
         this.cleanupTimer = setInterval(() => {
           void sandbox.drainPendingCleanups().catch(() => {})
+          void reclaimWorkflowSandboxes({
+            runDataRoot: sandbox.getRunDataRoot(),
+            runs: db.listRuns()
+          }).catch(() => {})
         }, 60_000)
         this.cleanupTimer.unref?.()
       })().catch((err) => {

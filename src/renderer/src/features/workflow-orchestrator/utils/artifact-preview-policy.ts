@@ -159,10 +159,19 @@ export function resolvePreviewDirectory(args: {
   const target = args.targetDir?.trim() ?? ''
   const sandbox = args.sandboxDir?.trim() ?? ''
   const repo = args.repoPath?.trim() ?? ''
-  if (args.live) {
-    return sandbox || target || repo
+  return target || repo || sandbox
+}
+
+export function resolveMediaDirectory(args: {
+  live: boolean
+  displayDir: string
+  sandboxDir?: string | null
+}): string {
+  const sandbox = args.sandboxDir?.trim() ?? ''
+  if (args.live && sandbox && sandbox !== args.displayDir) {
+    return sandbox
   }
-  return target || sandbox || repo
+  return args.displayDir
 }
 
 export function previewScrollTarget(args: {

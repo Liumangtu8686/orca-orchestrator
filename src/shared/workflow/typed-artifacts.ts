@@ -212,7 +212,7 @@ export function projectNodeArtifacts(input: ArtifactProjectionInput): TypedArtif
       id: `${input.nodeId}:${relative || art.name}`,
       kind,
       name: art.name,
-      path: snapshot || relative || null,
+      path: relative || snapshot || null,
       relativePath: relative || null,
       sizeBytes: typeof art.sizeBytes === 'number' ? art.sizeBytes : null,
       mime: art.mime ?? null,

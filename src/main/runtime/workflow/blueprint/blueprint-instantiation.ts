@@ -16,6 +16,7 @@ import {
   validateWorkflowSessionSpec
 } from '#shared/workflow/workflow-validation'
 import type { WorkflowEngine } from '../engine/workflow-engine'
+import { selectWorkspaceTrack } from '../sandbox/workspace-track'
 import { createInitialNodeRecord } from '../engine/workflow-graph-helpers'
 
 export function interpolateBlueprint(
@@ -193,6 +194,15 @@ function persistBlueprintRun(
   state: BlueprintRuntimeState,
   baseCommitSha: string | null
 ): void {
+  state.workspaceTrack = selectWorkspaceTrack({
+    git: Boolean(baseCommitSha),
+    stages: state.blueprint.stages.map((stage) => ({
+      nodes: stage.nodes.map((node) => ({
+        nodeKind: node.nodeKind,
+        readonly: 'readonly' in node ? node.readonly : undefined
+      }))
+    }))
+  })
   const now = new Date().toISOString()
   const run: WorkflowRunRecord = {
     runId: spec.runId,

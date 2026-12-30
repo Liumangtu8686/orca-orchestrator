@@ -25,7 +25,7 @@ import type {
   WorkflowNodeDetailResult,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
-import { resolvePreviewDirectory } from '../utils/artifact-preview-policy'
+import { resolveMediaDirectory, resolvePreviewDirectory } from '../utils/artifact-preview-policy'
 import { mergeHistoryRounds } from '../utils/blueprint-history-rounds'
 import { ArtifactPreviewPane } from './artifact-preview/ArtifactPreviewPane'
 import { formatDurationMs, nodeStatusLabel } from './status-helpers'
@@ -117,11 +117,17 @@ export function BlueprintExecutionLive({
   })
   const toolLabel = channels.toolStatus ? displayToolName(channels.toolStatus) : null
   const pulse = toolLabel ? null : executionPulseLabel(liveAttempt, channels)
+  const previewLive = Boolean(liveAttempt && !historyReplay)
   const outputDir = resolvePreviewDirectory({
-    live: liveAttempt && !historyReplay,
+    live: previewLive,
     targetDir: bpState?.outputPromotion?.targetDir,
     sandboxDir: runtime?.worktreePath,
     repoPath: snapshot?.run?.repoPath
+  })
+  const mediaDir = resolveMediaDirectory({
+    live: previewLive,
+    displayDir: outputDir,
+    sandboxDir: runtime?.worktreePath
   })
   const outputConflicts = bpState?.outputPromotion?.conflicts ?? []
   const executor =
@@ -225,6 +231,7 @@ export function BlueprintExecutionLive({
         changedFiles={detail?.manifest?.changedFiles}
         artifacts={artifacts}
         outputDir={outputDir}
+        mediaDir={mediaDir}
         conflicts={outputConflicts}
         live={liveAttempt && !historyReplay}
         historyReplay={historyReplay}

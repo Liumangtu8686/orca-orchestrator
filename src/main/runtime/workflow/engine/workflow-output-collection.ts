@@ -7,6 +7,7 @@ import type {
 } from '#shared/workflow/workflow-types'
 import type { CliExecutionExitResult } from '../adapters/cli-adapter-types'
 import type { WorkflowEngine } from './workflow-engine'
+import { collectDirectTargetOutputs } from '../sandbox/direct-target-workspace'
 import {
   collectChatOnlyOutputs,
   collectEphemeralDirOutputs
@@ -56,6 +57,19 @@ export async function collectSuccessfulOutputs(
     })
   }
   if (spec.workspacePolicy === 'ephemeral_dir' && preNode.worktreePath) {
+    const direct = await collectDirectTargetOutputs({
+      runId: run.runId,
+      nodeId,
+      attemptSeq: preNode.attemptSeq,
+      targetDir: preNode.worktreePath,
+      metaDir,
+      summaryText: exit.assistantSummary,
+      fullSummaryText,
+      saveFullSummaryFile
+    })
+    if (direct) {
+      return direct
+    }
     return await collectEphemeralDirOutputs({
       runId: run.runId,
       nodeId,

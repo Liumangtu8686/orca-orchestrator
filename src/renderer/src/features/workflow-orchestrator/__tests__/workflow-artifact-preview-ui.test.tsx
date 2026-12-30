@@ -444,7 +444,7 @@ describe('artifact preview drawer', () => {
       />
     )
     expect(scrollTop).toBe(500)
-    expect(screen.getByTestId('blueprint-output-dir').textContent).toBe('C:\\sandbox\\media')
+    expect(screen.getByTestId('blueprint-output-dir').textContent).toBe('D:\\promoted')
     scrollTop = 10
     fireEvent.scroll(scroller)
     view.rerender(

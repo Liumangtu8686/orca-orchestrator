@@ -104,6 +104,7 @@ export type BlueprintOutputPromotion = {
   copied: string[]
   conflicts: string[]
   copiedCount: number
+  retainedSandboxes?: string[]
 }
 export type BlueprintRuntimeState = {
   transitioning: boolean
@@ -120,6 +121,7 @@ export type BlueprintRuntimeState = {
   circuitBreaker: BlueprintCircuitBreaker | null
   gateDecisions: BlueprintGateDecision[]
   attempts: BlueprintNodeAttempt[]
+  workspaceTrack?: 'isolated' | 'direct'
   outputPromotion?: BlueprintOutputPromotion
 }
 export type WorkflowBlueprintRunParams = {

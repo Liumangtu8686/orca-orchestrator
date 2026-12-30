@@ -9,7 +9,10 @@ import type {
 import type { WorkflowSkillsBridge } from '../adapters/workflow-skills-bridge'
 import { composeAiNodePromptPrefix } from '../adapters/workflow-skills-bridge'
 import type { WorkflowDb } from '../db/workflow-db'
+import { beginDirectWorkspace } from '../sandbox/direct-target-workspace'
 import type { NodeSandboxManager } from '../sandbox/node-sandbox-manager'
+import { rememberSandbox } from '../sandbox/sandbox-gc'
+import { stagingDirForTarget } from '../sandbox/sandbox-placement'
 import { sliceUtf8Safe } from '../sandbox/handoff-budget-renderer'
 import {
   buildContextEnvelopeAndPrompt,
@@ -84,17 +87,37 @@ async function resolveNodeWorkspace(args: {
   }
 
   if (spec.workspacePolicy === 'ephemeral_dir') {
+    const direct = run.blueprintState?.workspaceTrack === 'direct' && Boolean(run.repoPath)
     if (!isResumeSubTurn || !worktreePath) {
-      const created = await sandbox.createEphemeralWorkspace({
-        sourceDir: run.repoPath,
-        runId: run.runId,
-        nodeId: node.nodeId,
-        attemptSeq: node.attemptSeq
-      })
-      worktreePath = created.ephemeralDir
-      metaDir = created.metaDir
+      if (direct && run.repoPath) {
+        const created = await beginDirectWorkspace({ targetDir: run.repoPath, metaDir })
+        worktreePath = created.worktreePath
+      } else {
+        const staging = stagingDirForTarget({
+          targetDir: run.repoPath,
+          fallbackRoot: sandbox.getWorktreeRoot(),
+          configuredRoot: process.env.ORCA_WORKFLOW_SANDBOX_ROOT,
+          runId: run.runId,
+          nodeId: node.nodeId,
+          attemptSeq: node.attemptSeq
+        })
+        const created = await sandbox.createEphemeralWorkspace({
+          sourceDir: run.repoPath,
+          runId: run.runId,
+          nodeId: node.nodeId,
+          attemptSeq: node.attemptSeq,
+          ephemeralDir: staging
+        })
+        worktreePath = created.ephemeralDir
+        metaDir = created.metaDir
+        await rememberSandbox(sandbox.getRunDataRoot(), {
+          path: created.ephemeralDir,
+          runId: run.runId,
+          createdAt: new Date().toISOString()
+        })
+      }
     }
-    return { worktreePath, worktreeBranch: null, metaDir, execCwd: worktreePath }
+    return { worktreePath, worktreeBranch: null, metaDir, execCwd: worktreePath ?? metaDir }
   }
 
   const execCwd = await sandbox.createChatOnlyCwd(run.runId, node.nodeId, node.attemptSeq)

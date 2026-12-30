@@ -1,24 +1,21 @@
-import { copyFile, lstat, mkdir, readdir, readFile, unlink } from 'node:fs/promises'
-import { dirname, join, relative, resolve, sep } from 'node:path'
-import type { BlueprintOutputPromotion } from '../../../../shared/workflow/workflow-phase6a-types'
-import type {
-  WorkflowEventRecord,
-  WorkflowRunRecord
-} from '../../../../shared/workflow/workflow-types'
-import { saveBlueprintState } from '../blueprint/blueprint-scheduler'
-import type { WorkflowEngine } from '../engine/workflow-engine'
+import { lstat, readdir, readFile, unlink } from 'node:fs/promises'
+import { join, relative, resolve, sep } from 'node:path'
+import { isWorkspaceNoisePath, type TargetBaseEntry } from './directory-snapshot'
 import type { EphemeralBaselineMap } from './ephemeral-output-collector'
+import { decidePromotion, isMediaArtifactPath, nextConflictName } from './promotion-plan'
 import { probeFileStream } from './sandbox-context-collector'
+import { discardSandboxTree } from './sandbox-gc'
+import { moveFilePreferRename } from './sandbox-placement'
 
-const SKIP_DIRS = new Set(['.git', 'node_modules'])
 const MAX_PROMOTE_FILES = 4000
 const MAX_PROMOTE_FILE_BYTES = 512 * 1024 * 1024
 const MAX_PROMOTE_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
-const MAX_STORED_PATHS = 50
 
 export type WorkspacePromotion = {
   copied: string[]
   conflicts: string[]
+  renames: { from: string; to: string }[]
+  retainSandbox: boolean
 }
 
 type PromoteBudget = {
@@ -29,56 +26,107 @@ type PromoteBudget = {
 type FileDigest = {
   sha256: string
   sizeBytes: number
+  mtimeMs: number
 }
 
-// Each sandbox is seeded from the original folder, so only that sandbox's own delta may be copied back.
-export async function promoteCompletedBlueprintOutputs(
-  engine: WorkflowEngine,
-  runId: string
-): Promise<void> {
-  const preview = engine.db.getRun(runId)
-  if (!preview?.blueprintState || preview.state !== 'Completed') {
-    return
+export async function readEphemeralBaseline(metaDir: string): Promise<EphemeralBaselineMap> {
+  try {
+    const raw = await readFile(join(metaDir, 'ephemeral_baseline.json'), 'utf8')
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as EphemeralBaselineMap)
+      : {}
+  } catch {
+    return {}
   }
-  const targetDir = preview.repoPath?.trim()
-  if (!targetDir || preview.blueprintState.outputPromotion) {
-    return
+}
+
+type RunSandboxNode = {
+  nodeId: string
+  policy: 'ephemeral_dir' | 'isolated_worktree'
+  sandboxDir: string
+  baseline: EphemeralBaselineMap
+  targetBase: Record<string, TargetBaseEntry>
+}
+
+export type SandboxPromotionPart = {
+  nodeId: string
+  policy: 'ephemeral_dir' | 'isolated_worktree'
+  sandboxDir: string
+  renames: { from: string; to: string }[]
+  retainSandbox: boolean
+}
+
+export async function promoteRunSandboxes(args: {
+  nodes: readonly RunSandboxNode[]
+  targetDir: string
+  runGit: (sandboxDir: string, gitArgs: string[]) => Promise<string>
+}): Promise<{ copied: string[]; conflicts: string[]; parts: SandboxPromotionPart[] }> {
+  const copied: string[] = []
+  const conflicts: string[] = []
+  const parts: SandboxPromotionPart[] = []
+  const budget: PromoteBudget = { files: 0, bytes: 0 }
+  for (const node of args.nodes) {
+    if (resolve(node.sandboxDir) === resolve(args.targetDir)) {
+      continue
+    }
+    try {
+      const part =
+        node.policy === 'ephemeral_dir'
+          ? await promoteEphemeralWorkspace({
+              ephemeralDir: node.sandboxDir,
+              baseline: node.baseline,
+              targetDir: args.targetDir,
+              targetBase: node.targetBase,
+              budget
+            })
+          : await promoteGitWorktree({
+              worktreePath: node.sandboxDir,
+              targetDir: args.targetDir,
+              budget,
+              runGit: (gitArgs) => args.runGit(node.sandboxDir, gitArgs)
+            })
+      copied.push(...part.copied)
+      conflicts.push(...part.conflicts)
+      parts.push({
+        nodeId: node.nodeId,
+        policy: node.policy,
+        sandboxDir: node.sandboxDir,
+        renames: part.renames,
+        retainSandbox: part.retainSandbox
+      })
+    } catch (error) {
+      conflicts.push(`回写失败：${node.nodeId} ${errorText(error)}`)
+      parts.push({
+        nodeId: node.nodeId,
+        policy: node.policy,
+        sandboxDir: node.sandboxDir,
+        renames: [],
+        retainSandbox: true
+      })
+    }
   }
-  const receipt = await buildPromotionReceipt(engine, preview, targetDir)
-  const events: WorkflowEventRecord[] = []
-  await engine.withRunLock(runId, () => {
-    engine.db.transaction(() => {
-      const fresh = engine.db.getRun(runId)
-      if (
-        !fresh?.blueprintState ||
-        fresh.state !== 'Completed' ||
-        fresh.blueprintState.outputPromotion
-      ) {
-        return
-      }
-      saveBlueprintState(
-        engine,
-        runId,
-        { ...fresh.blueprintState, outputPromotion: receipt },
-        new Date().toISOString(),
-        events
-      )
-    })
-  })
-  engine.broadcastEvents(events)
+  return { copied, conflicts, parts }
 }
 
 export async function promoteEphemeralWorkspace(args: {
   ephemeralDir: string
   baseline: EphemeralBaselineMap
   targetDir: string
+  targetBase?: Record<string, TargetBaseEntry>
   budget?: PromoteBudget
 }): Promise<WorkspacePromotion> {
   const copied: string[] = []
   const conflicts: string[] = []
+  const renames: { from: string; to: string }[] = []
   const budget = args.budget ?? { files: 0, bytes: 0 }
   const current = await readTree(args.ephemeralDir)
-  const names = new Set<string>([...Object.keys(args.baseline), ...current.keys()])
+  const names = new Set<string>([
+    ...Object.keys(args.baseline),
+    ...Object.keys(args.targetBase ?? {}),
+    ...current.keys()
+  ])
+  const taken = new Set<string>(names)
   for (const rel of names) {
     if (isSkippedRel(rel)) {
       continue
@@ -95,82 +143,52 @@ export async function promoteEphemeralWorkspace(args: {
       continue
     }
     const targetDigest = await probeIfFile(target)
-    await applyPromotionAction({
-      action: promotionAction({
-        nextSha: next?.sha256 ?? null,
-        baseSha: base?.sha256 ?? null,
-        targetSha: targetDigest?.sha256 ?? null
-      }),
+    const baseEntry = args.targetBase?.[rel]
+    let baseSha = baseEntry?.sha256 ?? base?.sha256 ?? null
+    if (
+      !baseSha &&
+      baseEntry &&
+      targetDigest &&
+      baseEntry.sizeBytes === targetDigest.sizeBytes &&
+      Math.abs(baseEntry.mtimeMs - targetDigest.mtimeMs) < 1
+    ) {
+      baseSha = targetDigest.sha256
+    }
+    const action = decidePromotion({
+      nextSha: next?.sha256 ?? null,
+      baseSha,
+      targetSha: targetDigest?.sha256 ?? null,
+      media: isMediaArtifactPath(rel)
+    })
+    const placed = await applyPromotionAction({
+      action,
       rel,
       source: next?.fullPath ?? null,
       sizeBytes: next?.sizeBytes ?? 0,
       target,
+      targetDir: args.targetDir,
+      sandboxDir: args.ephemeralDir,
       budget,
       copied,
-      conflicts
+      conflicts,
+      renames,
+      taken
     })
+    if (placed) {
+      taken.add(placed)
+    }
   }
-  return { copied, conflicts }
+  return { copied, conflicts, renames, retainSandbox: conflicts.length > 0 }
 }
 
-async function buildPromotionReceipt(
-  engine: WorkflowEngine,
-  run: WorkflowRunRecord,
-  targetDir: string
-): Promise<BlueprintOutputPromotion> {
-  try {
-    const st = await lstat(targetDir)
-    if (!st.isDirectory()) {
-      return {
-        targetDir,
-        copied: [],
-        copiedCount: 0,
-        conflicts: ['回写失败：选中的路径不是文件夹']
-      }
-    }
-  } catch (error) {
-    return { targetDir, copied: [], copiedCount: 0, conflicts: [`回写失败：${errorText(error)}`] }
+export async function finishEphemeralPromotion(
+  args: Parameters<typeof promoteEphemeralWorkspace>[0]
+): Promise<WorkspacePromotion> {
+  const result = await promoteEphemeralWorkspace(args)
+  if (!result.retainSandbox && resolve(args.ephemeralDir) !== resolve(args.targetDir)) {
+    await discardSandboxTree(args.ephemeralDir)
   }
-  const copied: string[] = []
-  const conflicts: string[] = []
-  const budget: PromoteBudget = { files: 0, bytes: 0 }
-  const nodes = new Map(engine.db.listNodes(run.runId).map((node) => [node.nodeId, node]))
-  for (const spec of run.spec.nodes) {
-    if (spec.workspacePolicy !== 'ephemeral_dir' && spec.workspacePolicy !== 'isolated_worktree') {
-      continue
-    }
-    const node = nodes.get(spec.nodeId)
-    const sandboxDir = node?.worktreePath
-    if (!node || !sandboxDir || resolve(sandboxDir) === resolve(targetDir)) {
-      continue
-    }
-    try {
-      const part =
-        spec.workspacePolicy === 'ephemeral_dir'
-          ? await promoteEphemeralWorkspace({
-              ephemeralDir: sandboxDir,
-              baseline: await readBaseline(engine, run.runId, node.nodeId, node.attemptSeq),
-              targetDir,
-              budget
-            })
-          : await promoteGitWorktree({
-              worktreePath: sandboxDir,
-              targetDir,
-              budget,
-              runGit: (gitArgs) => engine.sandbox.runGitInRepo(sandboxDir, gitArgs)
-            })
-      copied.push(...part.copied)
-      conflicts.push(...part.conflicts)
-    } catch (error) {
-      conflicts.push(`回写失败：${spec.nodeId} ${errorText(error)}`)
-    }
-  }
-  return {
-    targetDir,
-    copied: copied.slice(0, MAX_STORED_PATHS),
-    copiedCount: copied.length,
-    conflicts: conflicts.slice(0, MAX_STORED_PATHS)
-  }
+  return result
 }
 
 async function promoteGitWorktree(args: {
@@ -181,8 +199,11 @@ async function promoteGitWorktree(args: {
 }): Promise<WorkspacePromotion> {
   const copied: string[] = []
   const conflicts: string[] = []
+  const renames: { from: string; to: string }[] = []
   const porcelain = await args.runGit(['status', '--porcelain', '-uall'])
-  for (const entry of parsePorcelain(porcelain)) {
+  const entries = parsePorcelain(porcelain)
+  const taken = new Set(entries.map((entry) => entry.path))
+  for (const entry of entries) {
     if (isSkippedRel(entry.path)) {
       continue
     }
@@ -200,73 +221,65 @@ async function promoteGitWorktree(args: {
       continue
     }
     const targetDigest = await probeIfFile(target)
-    const action = promotionAction({
+    const baseSha = await gitBlob(args.runGit, ['rev-parse', '--verify', `HEAD:${entry.path}`])
+    const action = decidePromotion({
       nextSha: next ? await gitBlob(args.runGit, ['hash-object', '--', source]) : null,
-      baseSha: await gitBlob(args.runGit, ['rev-parse', '--verify', `HEAD:${entry.path}`]),
-      targetSha: targetDigest ? await gitBlob(args.runGit, ['hash-object', '--', target]) : null
+      baseSha,
+      targetSha: targetDigest ? await gitBlob(args.runGit, ['hash-object', '--', target]) : null,
+      media: isMediaArtifactPath(entry.path)
     })
-    await applyPromotionAction({
+    const placed = await applyPromotionAction({
       action,
       rel: entry.path,
       source: next ? source : null,
       sizeBytes: next?.sizeBytes ?? 0,
       target,
+      targetDir: args.targetDir,
+      sandboxDir: args.worktreePath,
       budget: args.budget,
       copied,
-      conflicts
+      conflicts,
+      renames,
+      taken
     })
-  }
-  return { copied, conflicts }
-}
-
-function promotionAction(args: {
-  nextSha: string | null
-  baseSha: string | null
-  targetSha: string | null
-}): 'copy' | 'delete' | 'skip' | 'conflict' {
-  if (args.nextSha && args.baseSha && args.nextSha === args.baseSha) {
-    return 'skip'
-  }
-  if (args.nextSha) {
-    if (!args.targetSha || args.targetSha === args.nextSha) {
-      return args.targetSha === args.nextSha ? 'skip' : 'copy'
+    if (placed) {
+      taken.add(placed)
     }
-    if (args.baseSha && args.targetSha === args.baseSha) {
-      return 'copy'
-    }
-    return 'conflict'
   }
-  if (!args.baseSha || !args.targetSha) {
-    return 'skip'
-  }
-  return args.targetSha === args.baseSha ? 'delete' : 'conflict'
+  return { copied, conflicts, renames, retainSandbox: conflicts.length > 0 }
 }
 
 async function applyPromotionAction(args: {
-  action: 'copy' | 'delete' | 'skip' | 'conflict'
+  action: 'copy' | 'delete' | 'skip' | 'conflict' | 'rename'
   rel: string
   source: string | null
   sizeBytes: number
   target: string
+  targetDir: string
+  sandboxDir: string
   budget: PromoteBudget
   copied: string[]
   conflicts: string[]
-}): Promise<void> {
+  renames: { from: string; to: string }[]
+  taken: Set<string>
+}): Promise<string | null> {
   if (args.action === 'skip') {
-    return
+    return null
   }
   if (args.action === 'conflict') {
-    args.conflicts.push(`未覆盖 ${args.rel}：目标目录里已有不同内容`)
-    return
+    args.conflicts.push(
+      `未覆盖 ${args.rel}：运行期间目标文件已被外部修改。沙箱备份：${args.sandboxDir}`
+    )
+    return null
   }
   if (args.action === 'delete') {
     await unlink(args.target).catch((error) => {
       args.conflicts.push(`未删除 ${args.rel}：${errorText(error)}`)
     })
-    return
+    return null
   }
   if (!args.source) {
-    return
+    return null
   }
   if (
     args.budget.files >= MAX_PROMOTE_FILES ||
@@ -274,38 +287,37 @@ async function applyPromotionAction(args: {
     args.budget.bytes + args.sizeBytes > MAX_PROMOTE_TOTAL_BYTES
   ) {
     args.conflicts.push(`还有文件未回写：${args.rel}（超过回写上限）`)
-    return
+    return null
+  }
+  let rel = args.rel
+  let target: string | null = args.target
+  if (args.action === 'rename') {
+    rel = nextConflictName(args.rel, args.taken)
+    target = targetPath(args.targetDir, rel)
+    while (target && (await probeIfFile(target))) {
+      args.taken.add(rel)
+      rel = nextConflictName(args.rel, args.taken)
+      target = targetPath(args.targetDir, rel)
+    }
+  }
+  if (!target) {
+    args.conflicts.push(`跳过不安全路径 ${rel}`)
+    return null
   }
   try {
-    await mkdir(dirname(args.target), { recursive: true })
-    await copyFile(args.source, args.target)
+    await moveFilePreferRename(args.source, target)
   } catch (error) {
     args.conflicts.push(`未覆盖 ${args.rel}：${errorText(error)}`)
-    return
+    return null
   }
   args.budget.files += 1
   args.budget.bytes += args.sizeBytes
-  args.copied.push(args.rel)
-}
-
-async function readBaseline(
-  engine: WorkflowEngine,
-  runId: string,
-  nodeId: string,
-  attemptSeq: number
-): Promise<EphemeralBaselineMap> {
-  try {
-    const raw = await readFile(
-      join(engine.sandbox.getNodeMetaDir(runId, nodeId, attemptSeq), 'ephemeral_baseline.json'),
-      'utf8'
-    )
-    const parsed = JSON.parse(raw) as unknown
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as EphemeralBaselineMap)
-      : {}
-  } catch {
-    return {}
+  args.copied.push(rel)
+  args.taken.add(rel)
+  if (rel !== args.rel) {
+    args.renames.push({ from: args.rel, to: rel })
   }
+  return rel
 }
 
 async function readTree(rootDir: string): Promise<Map<string, { fullPath: string } & FileDigest>> {
@@ -321,7 +333,7 @@ async function walkFiles(
 ): Promise<void> {
   const entries = await readdir(curDir, { withFileTypes: true }).catch(() => [])
   for (const entry of entries) {
-    if (out.size >= MAX_PROMOTE_FILES || SKIP_DIRS.has(entry.name)) {
+    if (out.size >= MAX_PROMOTE_FILES || isWorkspaceNoisePath(entry.name)) {
       continue
     }
     const fullPath = join(curDir, entry.name)
@@ -340,7 +352,12 @@ async function walkFiles(
     if (!probed) {
       continue
     }
-    out.set(relative(rootDir, fullPath).replace(/\\/g, '/'), { fullPath, ...probed })
+    out.set(relative(rootDir, fullPath).replace(/\\/g, '/'), {
+      fullPath,
+      sha256: probed.sha256,
+      sizeBytes: probed.sizeBytes,
+      mtimeMs: st.mtimeMs
+    })
   }
 }
 
@@ -382,7 +399,7 @@ async function probeIfFile(filePath: string): Promise<FileDigest | null> {
     return null
   }
   const probed = await probeFileStream(filePath).catch(() => null)
-  return probed ? { sha256: probed.sha256, sizeBytes: probed.sizeBytes } : null
+  return probed ? { sha256: probed.sha256, sizeBytes: probed.sizeBytes, mtimeMs: st.mtimeMs } : null
 }
 
 function isSafeRel(rel: string): boolean {
@@ -393,7 +410,7 @@ function isSafeRel(rel: string): boolean {
 }
 
 function isSkippedRel(rel: string): boolean {
-  return rel.split('/').some((part) => SKIP_DIRS.has(part))
+  return isWorkspaceNoisePath(rel)
 }
 
 function targetPath(targetDir: string, rel: string): string | null {

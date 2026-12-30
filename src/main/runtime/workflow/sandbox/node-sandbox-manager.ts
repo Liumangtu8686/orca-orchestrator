@@ -1,12 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { access, lstat, mkdir, readFile, rename, rm } from 'node:fs/promises'
+import { access, lstat, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { PendingSandboxCleanupRecord } from '../../../../shared/workflow/workflow-types'
 import { generateLowercaseId } from '../../../../shared/workflow/workflow-validation'
 import type { WorkflowDb } from '../db/workflow-db'
+import { writeTargetBaseIndex } from './directory-snapshot'
 import { seedAndSnapshotEphemeralDir } from './ephemeral-output-collector'
+import {
+  findAdminDirByWorktreePath,
+  normalizeCommonDirKey,
+  readLinkedWorktreeAdminDir,
+  stageAndDisposeAdminDir
+} from './worktree-admin-disposal'
 
 const execFileAsync = promisify(execFile)
 
@@ -38,11 +45,6 @@ function shortHash(value: string, length = 8): string {
   return createHash('sha256').update(value.toLowerCase()).digest('hex').slice(0, length)
 }
 
-function normalizeCommonDirKey(commonDir: string): string {
-  const resolved = resolve(commonDir)
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-}
-
 export class NodeSandboxManager {
   private readonly commonDirLocks = new Map<string, Promise<void>>()
   private readonly watcherDrainBudgetMs: number
@@ -53,6 +55,10 @@ export class NodeSandboxManager {
 
   getRunDataRoot(): string {
     return this.options.runDataRoot
+  }
+
+  getWorktreeRoot(): string {
+    return this.options.worktreeRoot
   }
 
   getRunDir(runId: string): string {
@@ -123,8 +129,10 @@ export class NodeSandboxManager {
     runId: string
     nodeId: string
     attemptSeq: number
+    ephemeralDir?: string
   }): Promise<{ ephemeralDir: string; metaDir: string }> {
-    const ephemeralDir = this.buildEphemeralDirPath(args.runId, args.nodeId, args.attemptSeq)
+    const ephemeralDir =
+      args.ephemeralDir ?? this.buildEphemeralDirPath(args.runId, args.nodeId, args.attemptSeq)
     const metaDir = this.getNodeMetaDir(args.runId, args.nodeId, args.attemptSeq)
     if (process.platform === 'win32' && ephemeralDir.length > WINDOWS_PATH_BUDGET) {
       throw new Error(
@@ -153,6 +161,9 @@ export class NodeSandboxManager {
       ephemeralDir,
       metaDir
     })
+    if (args.sourceDir) {
+      await writeTargetBaseIndex(args.sourceDir, metaDir)
+    }
     return { ephemeralDir, metaDir }
   }
 
@@ -286,9 +297,7 @@ export class NodeSandboxManager {
 
     // Step 3: Probe gitdir identity marker before touching filesystem (git_worktree only).
     const adminDir =
-      workspaceKind === 'git_worktree'
-        ? await this.readLinkedWorktreeAdminDir(args.worktreePath)
-        : null
+      workspaceKind === 'git_worktree' ? await readLinkedWorktreeAdminDir(args.worktreePath) : null
 
     // Persist cleanup record BEFORE rename so crashes mid-teardown are always recoverable (P1-12).
     this.options.db.upsertSandboxCleanup(cleanupRecord)
@@ -315,7 +324,7 @@ export class NodeSandboxManager {
         const commonDir = await this.resolveGitCommonDir(args.repoPath)
         await this.withCommonDirLock(commonDir, async () => {
           if (adminDir) {
-            await this.stageAndDisposeAdminDir(commonDir, adminDir, args.worktreePath)
+            await stageAndDisposeAdminDir(commonDir, adminDir, args.worktreePath)
           }
           if (args.worktreeBranch) {
             await this.deleteBranchIfPresent(args.repoPath!, args.worktreeBranch)
@@ -389,9 +398,9 @@ export class NodeSandboxManager {
           const commonDir = await this.resolveGitCommonDir(rec.repoPath)
           await this.withCommonDirLock(commonDir, async () => {
             if (rec.worktreePath) {
-              const adminDir = await this.findAdminDirByWorktreePath(commonDir, rec.worktreePath)
+              const adminDir = await findAdminDirByWorktreePath(commonDir, rec.worktreePath)
               if (adminDir) {
-                await this.stageAndDisposeAdminDir(commonDir, adminDir, rec.worktreePath)
+                await stageAndDisposeAdminDir(commonDir, adminDir, rec.worktreePath)
               }
             }
             if (rec.branchName) {
@@ -418,84 +427,6 @@ export class NodeSandboxManager {
       }
     }
     return resolvedCount
-  }
-
-  private async readLinkedWorktreeAdminDir(worktreePath: string): Promise<string | null> {
-    try {
-      const dotGitPath = join(worktreePath, '.git')
-      const st = await lstat(dotGitPath)
-      if (!st.isFile()) {
-        return null
-      }
-      const raw = (await readFile(dotGitPath, 'utf8')).trim()
-      const match = /^gitdir:\s*(.+)$/i.exec(raw)
-      return match ? resolve(worktreePath, match[1].trim()) : null
-    } catch {
-      return null
-    }
-  }
-
-  private async findAdminDirByWorktreePath(
-    commonDir: string,
-    worktreePath: string
-  ): Promise<string | null> {
-    const worktreesDir = join(commonDir, 'worktrees')
-    try {
-      const { readdir } = await import('node:fs/promises')
-      const entries = await readdir(worktreesDir)
-      const targetDotGit = normalizeCommonDirKey(join(worktreePath, '.git'))
-      for (const name of entries) {
-        const candidate = join(worktreesDir, name)
-        const gitdirText = await readFile(join(candidate, 'gitdir'), 'utf8').catch(() => '')
-        if (
-          gitdirText.trim() &&
-          normalizeCommonDirKey(resolve(candidate, gitdirText.trim())) === targetDotGit
-        ) {
-          return candidate
-        }
-      }
-    } catch {
-      // No worktrees dir
-    }
-    return null
-  }
-
-  /** Mirrors Orca missing-worktree-registration-removal.ts: verify target admin entry, stage out, dispose or rollback. */
-  private async stageAndDisposeAdminDir(
-    commonDir: string,
-    adminDir: string,
-    worktreePath: string
-  ): Promise<void> {
-    const worktreesRoot = join(commonDir, 'worktrees')
-    const normAdmin = normalizeCommonDirKey(adminDir)
-    const normRoot = normalizeCommonDirKey(worktreesRoot)
-    if (!normAdmin.startsWith(`${normRoot}\\`) && !normAdmin.startsWith(`${normRoot}/`)) {
-      throw new Error(`WORKTREE_LOCKED: Admin dir outside repo worktrees root: ${adminDir}`)
-    }
-    const gitdirPtr = (await readFile(join(adminDir, 'gitdir'), 'utf8').catch(() => '')).trim()
-    if (
-      !gitdirPtr ||
-      normalizeCommonDirKey(resolve(adminDir, gitdirPtr)) !==
-        normalizeCommonDirKey(join(worktreePath, '.git'))
-    ) {
-      throw new Error(`WORKTREE_LOCKED: Admin dir gitdir marker mismatch for ${worktreePath}`)
-    }
-    const hasLock = await access(join(adminDir, 'locked')).then(
-      () => true,
-      () => false
-    )
-    if (hasLock) {
-      throw new Error(`WORKTREE_LOCKED: Worktree admin entry is locked: ${adminDir}`)
-    }
-    const stagedDir = join(commonDir, `.orca-pruning-worktree-${randomUUID().slice(0, 12)}`)
-    await rename(adminDir, stagedDir)
-    try {
-      await rm(stagedDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
-    } catch (err) {
-      // Best-effort rollback only if original location still free
-      await rename(stagedDir, adminDir).catch(() => {})
-      throw err
-    }
   }
 
   private async renameToTrashWithBackoff(

@@ -3,6 +3,7 @@ import type { WorkflowEventRecord } from '../../../../shared/workflow/workflow-t
 import { generateLowercaseId } from '../../../../shared/workflow/workflow-validation'
 import type { WorkflowDb } from '../db/workflow-db'
 import type { NodeSandboxManager } from '../sandbox/node-sandbox-manager'
+import { reclaimWorkflowSandboxes } from '../sandbox/sandbox-gc'
 import type { WorkflowEngine } from './workflow-engine'
 
 /** 5-category crash cold recovery executed on runtime startup. */
@@ -125,5 +126,9 @@ export async function recoverWorkflowOnStartup(
 
   // 5. Drain persisted sandbox cleanup records.
   const drainedCleanups = await sandbox.drainPendingCleanups()
+  await reclaimWorkflowSandboxes({
+    runDataRoot: sandbox.getRunDataRoot(),
+    runs: db.listRuns()
+  })
   return { recoveredNodes, drainedCleanups, recoveredReceipts }
 }

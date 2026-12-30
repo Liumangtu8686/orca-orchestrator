@@ -27,6 +27,7 @@ export function ArtifactPreviewPane({
   changedFiles,
   artifacts,
   outputDir,
+  mediaDir,
   conflicts,
   live,
   historyReplay,
@@ -40,12 +41,14 @@ export function ArtifactPreviewPane({
   changedFiles?: readonly { path: string; status?: string; isBinary?: boolean }[]
   artifacts: readonly TypedArtifact[]
   outputDir: string
+  mediaDir?: string
   conflicts: readonly string[]
   live: boolean
   historyReplay: boolean
   testId: string
   pulse: string | null
 }): React.JSX.Element {
+  const readDir = mediaDir || outputDir
   const reviewDiff = augmentDiffWithChangedFiles(diffContent, changedFiles)
   const tangible = hasVisibleAssetPreview(artifacts, reviewDiff)
   const [panel, setPanel] = useState<PreviewPanel>('assets')
@@ -184,7 +187,7 @@ export function ArtifactPreviewPane({
               variant="narrow"
               artifacts={artifacts}
               diffContent={reviewDiff}
-              baseDir={outputDir}
+              baseDir={readDir}
               onOpenWideDiff={() => openReader('diff')}
               onOpenImages={(index) => openReader('images', index)}
               onOpenVideo={(index) => openReader('video', 0, index)}
@@ -206,7 +209,7 @@ export function ArtifactPreviewPane({
           body={body}
           diffContent={reviewDiff}
           artifacts={artifacts}
-          baseDir={outputDir}
+          baseDir={readDir}
           panel={panel}
           onPanel={setPanel}
           focus={reader.focus}

@@ -8,6 +8,7 @@ import {
   joinContainedPath,
   planArtifactMediaSource,
   previewScrollTarget,
+  resolveMediaDirectory,
   resolvePreviewDirectory,
   sortDiffFiles,
   visibleDiffFileCount
@@ -37,7 +38,7 @@ describe('artifact preview policy', () => {
     )
   })
 
-  it('points the directory at the sandbox while running and the promoted folder after', () => {
+  it('shows the target directory and reads the sandbox only while that run is live', () => {
     expect(
       resolvePreviewDirectory({
         live: true,
@@ -45,13 +46,34 @@ describe('artifact preview policy', () => {
         sandboxDir: 'C:\\sandbox\\node',
         repoPath: 'D:\\repo'
       })
-    ).toBe('C:\\sandbox\\node')
+    ).toBe('D:\\promoted')
     expect(
       resolvePreviewDirectory({
         live: false,
         targetDir: 'D:\\promoted',
         sandboxDir: 'C:\\sandbox\\node',
         repoPath: 'D:\\repo'
+      })
+    ).toBe('D:\\promoted')
+    expect(
+      resolvePreviewDirectory({
+        live: true,
+        sandboxDir: 'C:\\sandbox\\node',
+        repoPath: 'D:\\repo'
+      })
+    ).toBe('D:\\repo')
+    expect(
+      resolveMediaDirectory({
+        live: true,
+        displayDir: 'D:\\promoted',
+        sandboxDir: 'C:\\sandbox\\node'
+      })
+    ).toBe('C:\\sandbox\\node')
+    expect(
+      resolveMediaDirectory({
+        live: false,
+        displayDir: 'D:\\promoted',
+        sandboxDir: 'C:\\sandbox\\node'
       })
     ).toBe('D:\\promoted')
   })
