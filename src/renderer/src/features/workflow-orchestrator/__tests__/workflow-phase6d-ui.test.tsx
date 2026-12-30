@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type {
   SoloThreadSnapshot,
   SoloUnifiedThreadListItem
@@ -226,10 +226,15 @@ describe('Phase 6D UI Shell Integration (Model Sync, Error Badges, Pause/Retry)'
     expect(screen.getByTestId(`session-error-badge-${snap.run.runId}`).textContent).toBe('报错')
     expect(screen.getByTestId('session-paused-badge-run_paused_02').textContent).toBe('已暂停')
 
-    // Top bar shows exact persisted gpt-5.6-luna instead of global planner gpt-6-luna
-    const headerTrigger = screen.getByTestId('solo-header-model-trigger-primary')
-    expect(headerTrigger.textContent).toContain('gpt-5.6-luna')
-    expect(headerTrigger.textContent).not.toContain('gpt-6-luna')
+    expect(screen.queryByTestId('solo-header-model-trigger-primary')).toBeNull()
+    const modelTrigger = screen.getByTestId('solo-model-trigger-primary')
+    expect(modelTrigger.textContent).toContain('gpt-5.6-luna')
+    expect(modelTrigger.textContent).not.toContain('gpt-6-luna')
+    expect(
+      screen
+        .getAllByRole('button')
+        .filter((button) => (button.getAttribute('data-testid') ?? '').includes('model-trigger'))
+    ).toHaveLength(1)
 
     // Failed autonomous timeline shows plain-language error and retry button (not dead text 本次推进已结束)
     expect(screen.getByTestId('autonomous-failed-card').textContent).toContain('计费')
@@ -334,8 +339,8 @@ describe('Phase 6D UI Shell Integration (Model Sync, Error Badges, Pause/Retry)'
     expect((bottomTrigger as HTMLButtonElement).disabled).toBe(false)
     expect(bottomTrigger.textContent).toContain('grok-4.5')
 
-    // Switching model in top header updates both backend and bottom composer
-    fireEvent.click(screen.getByTestId('solo-header-model-trigger-primary'))
+    expect(screen.queryByTestId('solo-header-model-trigger-primary')).toBeNull()
+    fireEvent.click(screen.getByTestId('single-chat-primary-model-trigger'))
     fireEvent.click(screen.getByTestId('cli-tab-cursor'))
     fireEvent.click(screen.getByTestId('model-option-cursor-auto'))
 
@@ -628,5 +633,163 @@ describe('Phase 6D UI Shell Integration (Model Sync, Error Badges, Pause/Retry)'
       '方案已经写完'
     )
     expect(screen.queryByText('暂无输出内容')).toBeNull()
+  })
+
+  it('pins a VERDICT badge and collapses finished thinking in the execution drawer', () => {
+    const node: BlueprintNode = {
+      nodeId: 'review',
+      title: '复审',
+      nodeKind: 'ai',
+      cliId: 'grok',
+      model: 'grok-4.5',
+      effort: 'low',
+      prompt: '复审',
+      readonly: true
+    }
+    render(
+      <BlueprintNodeDrawer
+        blueprint={{ blueprintId: 'bp_verdict' } as WorkflowBlueprint}
+        node={node}
+        stageIndex={1}
+        viewMode="run_live"
+        tab="live"
+        onTabChange={() => undefined}
+        onClose={() => undefined}
+        snapshot={
+          {
+            blueprintState: {
+              attempts: [
+                {
+                  nodeId: 'review',
+                  attemptSeq: 1,
+                  manifestId: null,
+                  summary: 'VERDICT: PASS\n边界检查通过',
+                  durationMs: 800,
+                  inputTokens: 1,
+                  outputTokens: 1,
+                  artifacts: [],
+                  createdAt: '2026-01-01T00:00:00.000Z'
+                }
+              ],
+              rejectHistory: [],
+              blueprint: { stages: [] }
+            }
+          } as unknown as WorkflowRunSnapshot
+        }
+        runtime={
+          {
+            status: 'Done',
+            attemptSeq: 1,
+            attemptStartedAt: '2026-01-01T00:00:00.000Z',
+            usage: { durationMs: 800, inputTokens: 1, outputTokens: 1, retryCount: 0 }
+          } as NodeRuntimeRecord
+        }
+        detail={
+          {
+            blueprintAttempts: [],
+            manifest: { summary: 'VERDICT: PASS\n边界检查通过' },
+            rejectHistory: []
+          } as unknown as WorkflowNodeDetailResult
+        }
+        clis={[]}
+        autoSaveStatus="idle"
+        canDelete={false}
+        onSaveNode={async () => true}
+        onDeleteNode={() => undefined}
+        liveChunks={['{"event":"thinking","text":"先核对门禁"}']}
+      />
+    )
+    expect(screen.getByTestId('blueprint-verdict-badge').textContent).toContain('VERDICT: PASS')
+    expect(screen.getByTestId('solo-thinking-toggle').textContent).toBe('已思考')
+    expect(screen.queryByTestId('solo-live-thinking')).toBeNull()
+    fireEvent.click(screen.getByTestId('solo-thinking-toggle'))
+    expect(screen.getByTestId('solo-live-thinking').textContent).toContain('先核对门禁')
+  })
+
+  it('keeps the enlarged reader on the diff tab, colors additions, and names the output folder', () => {
+    const diff = [
+      'diff --git a/bubble_sort.py b/bubble_sort.py',
+      '@@ -1,2 +1,2 @@',
+      '-old line',
+      '+new line',
+      ' context'
+    ].join('\n')
+    render(
+      <BlueprintNodeDrawer
+        blueprint={{ blueprintId: 'bp_diff' } as WorkflowBlueprint}
+        node={{
+          nodeId: 'implement',
+          title: '代码实现',
+          nodeKind: 'ai',
+          cliId: 'grok',
+          model: 'grok-4.6',
+          effort: 'low',
+          prompt: '写排序',
+          readonly: false
+        }}
+        stageIndex={0}
+        viewMode="run_live"
+        tab="live"
+        onTabChange={() => undefined}
+        onClose={() => undefined}
+        snapshot={
+          {
+            run: { repoPath: 'D:\\ignored' },
+            blueprintState: {
+              attempts: [],
+              rejectHistory: [],
+              blueprint: { stages: [] },
+              outputPromotion: {
+                targetDir: 'D:\\empty-project',
+                copied: ['bubble_sort.py'],
+                conflicts: [],
+                copiedCount: 1
+              }
+            }
+          } as unknown as WorkflowRunSnapshot
+        }
+        runtime={
+          {
+            status: 'Done',
+            attemptSeq: 1,
+            worktreePath: 'C:\\sandbox\\implement-a3',
+            attemptStartedAt: '2026-01-01T00:00:00.000Z',
+            usage: { durationMs: 800, inputTokens: 1, outputTokens: 1, retryCount: 0 }
+          } as NodeRuntimeRecord
+        }
+        detail={
+          {
+            blueprintAttempts: [],
+            manifest: { summary: '正文结论' },
+            diff: { available: true, content: diff },
+            rejectHistory: []
+          } as unknown as WorkflowNodeDetailResult
+        }
+        clis={[]}
+        autoSaveStatus="idle"
+        canDelete={false}
+        onSaveNode={async () => true}
+        onDeleteNode={() => undefined}
+        liveChunks={['{"event":"tool_call","name":"工具"}']}
+      />
+    )
+    const output = screen.getByTestId('blueprint-node-settled-output')
+    expect(output.querySelector('[data-diff-kind="add"]')?.textContent).toContain('+new line')
+    expect(output.querySelector('[data-diff-kind="del"]')?.textContent).toContain('-old line')
+    expect(screen.getByTestId('blueprint-output-dir').textContent).toBe('D:\\empty-project')
+    fireEvent.click(screen.getByTestId('blueprint-open-output-dir'))
+    const tool = screen.getByTestId('blueprint-tool-status')
+    expect(tool.textContent).toBe('工具 · 调用中')
+    expect(screen.queryByText('工具 · 工具')).toBeNull()
+    expect(screen.getByTestId('blueprint-live-scroller').contains(tool)).toBe(false)
+    expect(
+      tool.compareDocumentPosition(screen.getByText('产物预览')) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    fireEvent.click(screen.getByTestId('blueprint-enlarge-output'))
+    const dialog = screen.getByTestId('blueprint-output-reader')
+    expect(dialog.querySelector('[data-diff-kind="add"]')).toBeTruthy()
+    fireEvent.click(within(dialog).getByTestId('blueprint-artifact-tab-body'))
+    expect(dialog.textContent).toContain('正文结论')
+    expect(dialog.querySelector('[data-diff-kind="add"]')).toBeNull()
   })
 })

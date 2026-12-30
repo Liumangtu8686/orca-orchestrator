@@ -618,11 +618,11 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
     expect(screen.queryByTestId('blueprint-header-status-pill')).toBeNull()
     expect(screen.queryByTestId('blueprint-steward-banner')).toBeNull()
 
-    // Edit-mode transition badge is neutral '放行' with NO green checkmark
     const badge = screen.getByTestId('blueprint-transition-badge-0')
     expect(badge.getAttribute('data-transition-state')).toBe('neutral')
-    expect(badge.textContent).toBe('放行')
+    expect(badge.textContent).toBe('门禁')
     expect(badge.querySelector('svg')).toBeNull()
+    expect(screen.queryByText('已放行')).toBeNull()
 
     // Live instance entry is surfaced cleanly in top sub-header
     expect(screen.getByTestId('blueprint-live-run-entry')).toBeTruthy()

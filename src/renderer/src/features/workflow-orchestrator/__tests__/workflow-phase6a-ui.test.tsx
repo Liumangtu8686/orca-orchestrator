@@ -315,7 +315,9 @@ describe('Phase 6A UI: Auto-layout state machine, dual-mode sidebar isolation, g
     expect(layout.stages[2].isHumanGateStage).toBe(true)
 
     expect(layout.nodes).toHaveLength(4)
-    expect(layout.transitionBadges).toHaveLength(2)
+    expect(layout.transitionBadges).toHaveLength(1)
+    expect(layout.transitionBadges[0]?.label).toBe('门禁')
+    expect(layout.transitionBadges[0]?.fromStageIndex).toBe(1)
     // Stage 1 (1 node) -> Stage 2 (2 nodes) = 3 segments via junction; Stage 2 (2 nodes) -> Stage 3 (1 node) = 3 segments
     expect(layout.forwardEdges).toHaveLength(6)
 
@@ -496,11 +498,13 @@ describe('Phase 6A UI: Auto-layout state machine, dual-mode sidebar isolation, g
     expect(screen.getByTestId('blueprint-feedback-track')).toBeTruthy()
     expect(screen.getByTestId('blueprint-header-status-pill').textContent).toContain('等待人工拍板')
 
-    // Inline reject with comment directly on human gate card
-    fireEvent.change(screen.getByTestId('gate-comment-input-approve_diff'), {
+    expect(screen.queryByTestId('gate-comment-input-approve_diff')).toBeNull()
+    expect(screen.queryByTestId('gate-approve-btn-approve_diff')).toBeNull()
+    expect(screen.queryByTestId('gate-reject-btn-approve_diff')).toBeNull()
+    fireEvent.change(screen.getByTestId('blueprint-gate-focus-comment'), {
       target: { value: '请补充边界异常说明' }
     })
-    fireEvent.click(screen.getByTestId('gate-reject-btn-approve_diff'))
+    fireEvent.click(screen.getByTestId('blueprint-gate-focus-reject'))
     await waitFor(() => {
       expect(gateCalls).toHaveLength(1)
     })

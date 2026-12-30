@@ -147,7 +147,7 @@ export function extractTextFromJsonEvent(evt: Record<string, unknown>): {
       extractStringFromParts(msgObj?.text) ||
       extractStringFromParts(evt.text) ||
       extractStringFromParts(evt.content)
-    return { isProtocol: true, text: text.trim() || null, deniedNames, toolError }
+    return { isProtocol: true, text: text.length > 0 ? text : null, deniedNames, toolError }
   }
 
   // agy result event: {"event":"result","result":{"response":"...","denied_actions":[...]}}

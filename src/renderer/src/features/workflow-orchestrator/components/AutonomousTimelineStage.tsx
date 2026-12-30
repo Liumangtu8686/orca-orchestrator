@@ -37,11 +37,13 @@ type AutonomousTimelineStageProps = {
     model: string | null
     effort: WorkflowEffort
   } | null
+  modelSlot?: React.ReactNode
 }
 
 export function AutonomousTimelineStage({
   snapshot,
-  coordinatorModelOverride
+  coordinatorModelOverride,
+  modelSlot
 }: AutonomousTimelineStageProps): React.JSX.Element {
   const nodeDetailsByKey = useWorkflowOrchestratorStore((s) => s.nodeDetailsByKey)
   const boardCount = useWorkflowOrchestratorStore(
@@ -278,9 +280,12 @@ export function AutonomousTimelineStage({
       <div
         className={cn(
           'shrink-0 border-t border-white/[0.06] bg-[#0A0A0B] px-5 text-xs text-[#71717A]',
-          isFinished || isCancelled ? 'py-3' : 'flex h-11 items-center justify-center gap-3'
+          isFinished || isCancelled
+            ? 'py-3'
+            : 'flex min-h-11 items-center justify-between gap-3 py-2'
         )}
       >
+        {isFinished || isCancelled ? null : modelSlot}
         {isPaused ? (
           <>
             <span>已暂停推进 · 0 Token 挂起中</span>
@@ -326,6 +331,7 @@ export function AutonomousTimelineStage({
         ) : isFinished || isCancelled ? (
           <AutonomousFollowUpBar
             busy={continueBusy}
+            modelSlot={modelSlot}
             onSend={(message) => continueAutonomousRun(snapshot.run.runId, message)}
           />
         ) : (

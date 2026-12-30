@@ -5,15 +5,15 @@ import type {
 
 export const CANVAS_PAD_X = 48
 export const CANVAS_PAD_TOP = 32
-export const STAGE_GAP_X = 112
+export const STAGE_GAP_X = 72
 export const STAGE_PAD_X = 16
 export const STAGE_PAD_TOP = 42
 export const STAGE_PAD_BOTTOM = 16
 export const STAGE_EDIT_FOOTER_HEIGHT = 36
 export const EMPTY_STAGE_BODY_HEIGHT = 82
-export const NODE_WIDTH = 276
-export const NODE_BASE_HEIGHT = 104
-export const NODE_GATE_HEIGHT = 188
+export const NODE_WIDTH = 228
+export const NODE_BASE_HEIGHT = 140
+export const NODE_GATE_HEIGHT = NODE_BASE_HEIGHT
 export const NODE_GAP_Y = 20
 export const FEEDBACK_BUS_GAP_Y = 54
 export const FEEDBACK_BUS_BOTTOM_PAD = 42
@@ -61,6 +61,8 @@ export type ForwardEdgeLayout = {
   fromNodeId: string
   toNodeId: string
   path: string
+  midX: number
+  midY: number
 }
 
 export type StageTransitionBadgeLayout = {
@@ -293,49 +295,66 @@ export function computeBlueprintCanvasLayout(
       continue
     }
 
-    transitionBadges.push({
-      id: `badge_${i}_${i + 1}`,
-      fromStageIndex: i,
-      toStageIndex: i + 1,
-      x: midX,
-      y: centerY,
-      label: '放行'
-    })
+    if (leftStage.isHumanGateStage || rightStage.isHumanGateStage) {
+      transitionBadges.push({
+        id: `badge_${i}_${i + 1}`,
+        fromStageIndex: i,
+        toStageIndex: i + 1,
+        x: midX,
+        y: centerY,
+        label: '门禁'
+      })
+    }
 
     if (leftStage.nodeIds.length === 1 && rightStage.nodeIds.length === 1) {
-      const fromNode = nodeById[leftStage.nodeIds[0]!]!
-      const toNode = nodeById[rightStage.nodeIds[0]!]!
+      const fromNode = nodeById[leftStage.nodeIds[0] ?? '']
+      const toNode = nodeById[rightStage.nodeIds[0] ?? '']
+      if (!fromNode || !toNode) {
+        continue
+      }
       forwardEdges.push({
         id: `fwd_${fromNode.node.nodeId}_${toNode.node.nodeId}`,
         fromStageIndex: i,
         toStageIndex: i + 1,
         fromNodeId: fromNode.node.nodeId,
         toNodeId: toNode.node.nodeId,
-        path: buildSmoothCubic(fromNode.rightPort, toNode.leftPort)
+        path: buildSmoothCubic(fromNode.rightPort, toNode.leftPort),
+        midX: (fromNode.rightPort.x + toNode.leftPort.x) / 2,
+        midY: (fromNode.rightPort.y + toNode.leftPort.y) / 2
       })
       continue
     }
 
     for (const fromId of leftStage.nodeIds) {
-      const fromNode = nodeById[fromId]!
+      const fromNode = nodeById[fromId]
+      if (!fromNode) {
+        continue
+      }
       forwardEdges.push({
         id: `fwd_in_${i}_${fromId}`,
         fromStageIndex: i,
         toStageIndex: i + 1,
         fromNodeId: fromId,
         toNodeId: `junction_${i}`,
-        path: buildSmoothCubic(fromNode.rightPort, junction)
+        path: buildSmoothCubic(fromNode.rightPort, junction),
+        midX: (fromNode.rightPort.x + junction.x) / 2,
+        midY: (fromNode.rightPort.y + junction.y) / 2
       })
     }
     for (const toId of rightStage.nodeIds) {
-      const toNode = nodeById[toId]!
+      const toNode = nodeById[toId]
+      if (!toNode) {
+        continue
+      }
       forwardEdges.push({
         id: `fwd_out_${i}_${toId}`,
         fromStageIndex: i,
         toStageIndex: i + 1,
         fromNodeId: `junction_${i}`,
         toNodeId: toId,
-        path: buildSmoothCubic(junction, toNode.leftPort)
+        path: buildSmoothCubic(junction, toNode.leftPort),
+        midX: (junction.x + toNode.leftPort.x) / 2,
+        midY: (junction.y + toNode.leftPort.y) / 2
       })
     }
   }

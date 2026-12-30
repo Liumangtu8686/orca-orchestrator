@@ -1,4 +1,5 @@
 import { spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnProcess } from '@orca/process-host'
 import type { ProcessSpec } from '@orca/process-host/process-spec'
 import type { ProcessExitProof } from './cli-adapter-types'
 
@@ -11,6 +12,30 @@ export type WindowsJobLike = {
 type WindowsJobCtor = { create(): WindowsJobLike | null }
 
 let cachedJobCtor: WindowsJobCtor | null | undefined
+
+export function spawnContainedChild(processSpec: ProcessSpec): {
+  child: ChildProcess
+  job: WindowsJobLike | null
+  containment: 'windows_job' | 'best_effort'
+} {
+  const cachedJobCtor = getCachedWindowsJobCtor()
+  if (process.platform === 'win32' && cachedJobCtor) {
+    try {
+      const job = cachedJobCtor.create()
+      if (job) {
+        return {
+          child: job.spawnContained(processSpec),
+          job,
+          containment: job.assignedBeforeRun ? 'windows_job' : 'best_effort'
+        }
+      }
+      return { child: spawnProcess(processSpec), job: null, containment: 'best_effort' }
+    } catch {
+      return { child: spawnProcess(processSpec), job: null, containment: 'best_effort' }
+    }
+  }
+  return { child: spawnProcess(processSpec), job: null, containment: 'best_effort' }
+}
 
 export function getCachedWindowsJobCtor(): WindowsJobCtor | null {
   return cachedJobCtor ?? null

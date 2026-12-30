@@ -20,6 +20,7 @@ import { computeRunLifecycleState } from './workflow-graph-helpers'
 import { recoverWorkflowOnStartup } from './workflow-recovery'
 import { executeWorkflowLaunch } from './workflow-execution'
 import { blueprintNodeAdmissible, prepareBlueprintStage } from '../blueprint/blueprint-scheduler'
+import { promoteCompletedBlueprintOutputs } from '../sandbox/sandbox-output-promoter'
 
 export type EventSubscriber = (event: WorkflowEventRecord) => void
 
@@ -420,6 +421,7 @@ export class WorkflowEngine {
         }
       })
     }
+    await promoteCompletedBlueprintOutputs(this, runId)
   }
 
   private executeLaunchOutsideLock(

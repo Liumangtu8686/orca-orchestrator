@@ -361,7 +361,7 @@ export function BlueprintNodeConfigForm({
                 value={draft.prompt}
                 onChange={(e) => updateDraft({ prompt: e.target.value })}
                 onBlur={flushSave}
-                placeholder="描述该节点负责做什么，支持引用 {{input.goal}}、{{prev.summary}}、{{reject.reason}}"
+                placeholder="描述该节点负责做什么。可用 {{input.goal}}、{{prev.summary}}，或用 @节点名 / 预期输入：image 指定上游产物"
                 className="rounded-lg border border-white/[0.1] bg-[#0B0B0D] p-2.5 text-xs leading-relaxed text-[#F4F4F5] focus:border-[#38BDF8]/60 focus:outline-none"
               />
             </label>

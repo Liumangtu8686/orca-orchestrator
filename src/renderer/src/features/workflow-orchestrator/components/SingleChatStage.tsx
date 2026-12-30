@@ -315,7 +315,7 @@ export function SingleChatStage({
                   onClick={() => {
                     document
                       .querySelector<HTMLButtonElement>(
-                        `[data-testid="solo-header-model-trigger-${paneId}"]`
+                        `[data-testid="single-chat-${paneId}-model-trigger"]`
                       )
                       ?.click()
                   }}

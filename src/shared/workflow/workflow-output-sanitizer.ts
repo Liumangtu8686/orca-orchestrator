@@ -1,3 +1,5 @@
+import { createProtocolTextAssembler } from './assistant-stream-fold'
+import { isCliStartupNoiseLine } from './cli-startup-noise'
 import {
   asRecord,
   extractTextFromJsonEvent,
@@ -63,7 +65,7 @@ export function cleanStructuredStreamText(raw: string): string {
   let jsonProtocolLines = 0
   const segments: string[] = []
   let pendingPlain: string[] = []
-  let lastEventText: string | null = null
+  const protocolText = createProtocolTextAssembler()
   const deniedActions: string[] = []
   let hadEmptyDeniedResult = false
   let lastToolError: string | null = null
@@ -76,23 +78,40 @@ export function cleanStructuredStreamText(raw: string): string {
     }
     pendingPlain = []
   }
+  const closeAssistant = (): void => {
+    const tail = protocolText.finish()
+    if (tail.length === 0) {
+      return
+    }
+    flushPlain()
+    for (const part of tail) {
+      segments.push(part)
+    }
+  }
+  const pushPlainLine = (line: string): void => {
+    closeAssistant()
+    pendingPlain.push(line)
+  }
 
   for (const rawLine of lines) {
     const line = rawLine.trim()
     const fenceCheck = matchCodeFenceToggle(line, activeFence)
     if (fenceCheck.toggled) {
       activeFence = fenceCheck.nextFence
-      pendingPlain.push(rawLine)
+      pushPlainLine(rawLine)
       continue
     }
     if (activeFence) {
-      pendingPlain.push(rawLine)
+      pushPlainLine(rawLine)
       continue
     }
     if (!line) {
       if (pendingPlain.length > 0) {
-        pendingPlain.push('')
+        pushPlainLine('')
       }
+      continue
+    }
+    if (isCliStartupNoiseLine(line)) {
       continue
     }
     if (line.startsWith('{') && line.endsWith('}')) {
@@ -114,10 +133,14 @@ export function cleanStructuredStreamText(raw: string): string {
             if (res.toolError) {
               lastToolError = res.toolError
             }
-            if (res.text && res.text !== lastEventText) {
-              flushPlain()
-              segments.push(res.text)
-              lastEventText = res.text
+            if (res.text) {
+              const parts = protocolText.accept(rec, res.text)
+              if (parts.length > 0) {
+                flushPlain()
+                for (const part of parts) {
+                  segments.push(part)
+                }
+              }
             }
             continue
           }
@@ -132,9 +155,10 @@ export function cleanStructuredStreamText(raw: string): string {
       jsonProtocolLines += 1
       continue
     }
-    pendingPlain.push(rawLine)
+    pushPlainLine(rawLine)
   }
 
+  closeAssistant()
   flushPlain()
   if (jsonProtocolLines === 0) {
     return trimmed

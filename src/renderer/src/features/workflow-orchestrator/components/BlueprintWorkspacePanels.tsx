@@ -385,6 +385,7 @@ export function BlueprintRunningControlBar({
           </button>
           <button
             type="button"
+            data-testid="blueprint-running-back-btn"
             onClick={onBackToEdit}
             className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#1C1C1F] px-3 text-xs text-[#D4D4D8] hover:bg-[#232327] hover:text-[#F4F4F5]"
           >

@@ -4,6 +4,7 @@ import { ArrowUp } from 'lucide-react'
 type AutonomousFollowUpBarProps = {
   busy: boolean
   onSend: (message: string) => Promise<boolean>
+  modelSlot?: React.ReactNode
 }
 
 function plainEnter(e: React.KeyboardEvent<HTMLTextAreaElement>): boolean {
@@ -20,7 +21,8 @@ function plainEnter(e: React.KeyboardEvent<HTMLTextAreaElement>): boolean {
 
 export function AutonomousFollowUpBar({
   busy,
-  onSend
+  onSend,
+  modelSlot
 }: AutonomousFollowUpBarProps): React.JSX.Element {
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -53,6 +55,7 @@ export function AutonomousFollowUpBar({
         void submit()
       }}
     >
+      {modelSlot ? <div className="flex items-center gap-1.5">{modelSlot}</div> : null}
       <div className="flex items-end gap-2">
         <textarea
           rows={2}

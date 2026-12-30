@@ -200,72 +200,63 @@ export function SoloChatWorkspace({ paneId, snapshot }: SoloChatWorkspaceProps):
     }
   }
 
+  const modelPicker = (
+    <ModelEffortPopover
+      placement="up"
+      align="left"
+      triggerTestId={`solo-model-trigger-${paneId}`}
+      clis={clis}
+      clisLoading={clisLoading}
+      onRefreshClis={() => void refreshClis(true)}
+      cliId={headerCliId}
+      model={headerModel}
+      effort={headerEffort}
+      disabled={Boolean(soloSnapshot?.activeTurn)}
+      onChange={handleModelChange}
+    />
+  )
+
   return (
     <div
       data-testid="solo-chat-workspace"
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0A0A0B]"
     >
-      {/* Solo Chat Sub-Header */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0F0F11]/90 px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="shrink-0 text-xs font-medium text-[#D4D4D8]">
-            {soloSnapshot || (!hasOpenSession && soloChatMode === 'direct')
-              ? '直连对话'
-              : '单聊主控托管'}
-          </span>
-          <ModelEffortPopover
-            placement="down"
-            align="left"
-            triggerTestId={`solo-header-model-trigger-${paneId}`}
-            triggerClassName="h-7 border-white/[0.1] bg-[#141416] text-[#F4F4F5] hover:bg-[#1C1C1F]"
-            clis={clis}
-            clisLoading={clisLoading}
-            onRefreshClis={() => void refreshClis(true)}
-            cliId={headerCliId}
-            model={headerModel}
-            effort={headerEffort}
-            disabled={Boolean(soloSnapshot?.activeTurn)}
-            onChange={handleModelChange}
-          />
-
-          {!hasOpenSession ? (
-            <div
-              className="hidden items-center rounded-md border border-white/[0.08] bg-[#141416] p-0.5 text-[11px] sm:inline-flex"
-              role="tablist"
-              aria-label="单聊模式切换"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={soloChatMode === 'autonomous'}
-                data-testid="solo-mode-autonomous"
-                onClick={() => setSoloChatMode('autonomous')}
-                className={cn(
-                  'rounded px-2 py-0.5 font-medium transition-colors',
-                  soloChatMode === 'autonomous'
-                    ? 'bg-[#232327] text-[#F4F4F5]'
-                    : 'text-[#71717A] hover:text-[#D4D4D8]'
-                )}
-              >
-                智能托管
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={soloChatMode === 'direct'}
-                data-testid="solo-mode-direct"
-                onClick={() => setSoloChatMode('direct')}
-                className={cn(
-                  'rounded px-2 py-0.5 font-medium transition-colors',
-                  soloChatMode === 'direct'
-                    ? 'bg-[#232327] text-[#F4F4F5]'
-                    : 'text-[#71717A] hover:text-[#D4D4D8]'
-                )}
-              >
-                直连对话
-              </button>
-            </div>
-          ) : null}
+        <div
+          className="inline-flex items-center rounded-md border border-white/[0.08] bg-[#141416] p-0.5 text-[11px]"
+          role="tablist"
+          aria-label="单聊模式切换"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={soloChatMode === 'autonomous'}
+            data-testid="solo-mode-autonomous"
+            onClick={() => setSoloChatMode('autonomous')}
+            className={cn(
+              'rounded px-2 py-0.5 font-medium transition-colors',
+              soloChatMode === 'autonomous'
+                ? 'bg-[#232327] text-[#F4F4F5]'
+                : 'text-[#71717A] hover:text-[#D4D4D8]'
+            )}
+          >
+            智能托管
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={soloChatMode === 'direct'}
+            data-testid="solo-mode-direct"
+            onClick={() => setSoloChatMode('direct')}
+            className={cn(
+              'rounded px-2 py-0.5 font-medium transition-colors',
+              soloChatMode === 'direct'
+                ? 'bg-[#232327] text-[#F4F4F5]'
+                : 'text-[#71717A] hover:text-[#D4D4D8]'
+            )}
+          >
+            直连对话
+          </button>
         </div>
 
         {canDistill ? (
@@ -288,6 +279,7 @@ export function SoloChatWorkspace({ paneId, snapshot }: SoloChatWorkspaceProps):
           paneId={paneId}
           snapshot={snapshot}
           coordinatorModelOverride={sessionOverride}
+          modelSlot={modelPicker}
         />
       ) : showLegacyStaticRun && snapshot ? (
         <DagDispatchStage paneId={paneId} snapshot={snapshot} />
@@ -318,6 +310,7 @@ export function SoloChatWorkspace({ paneId, snapshot }: SoloChatWorkspaceProps):
             onRemoveAttachment={(path) =>
               setAttachments((prev) => prev.filter((item) => item.sourcePath !== path))
             }
+            autonomousModelSlot={modelPicker}
           />
         </div>
       ) : (

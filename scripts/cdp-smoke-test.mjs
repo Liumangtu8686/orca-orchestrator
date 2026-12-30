@@ -387,7 +387,7 @@ async function main() {
     await waitForSelector(cdp, '[data-testid="split-view-toggle"]')
     const soloPickerCheck = await verifyInstalledModelPicker(
       cdp,
-      '[data-testid^="solo-header-model-trigger-"]',
+      '[data-testid^="solo-model-trigger-"]',
       'SoloChatWorkspace',
       '06-solo-chat-model-picker-grok-cursor.png'
     )

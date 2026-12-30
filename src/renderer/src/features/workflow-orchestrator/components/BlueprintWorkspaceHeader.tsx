@@ -11,6 +11,7 @@ import {
 } from '../../../../../shared/workflow/workflow-types'
 import type { BlueprintAiPreview, BlueprintAutoSaveStatus } from '../store/orchestrator-types'
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
+import { showHeaderBackToEdit } from '../utils/blueprint-header-back'
 import { BlueprintAiAdjustPopover } from './BlueprintWorkspacePanels'
 
 function resolveRunStatusPill(
@@ -237,7 +238,7 @@ export function BlueprintWorkspaceHeader({
                 <span>{runPill.text}</span>
               </span>
             ) : null}
-            {viewMode === 'run_history' ? null : (
+            {showHeaderBackToEdit(viewMode, snapshot?.nodes) ? (
               <button
                 type="button"
                 data-testid="blueprint-back-to-edit-btn"
@@ -247,7 +248,7 @@ export function BlueprintWorkspaceHeader({
                 <ArrowLeft size={12} aria-hidden />
                 <span>返回编排</span>
               </button>
-            )}
+            ) : null}
           </>
         )}
       </div>

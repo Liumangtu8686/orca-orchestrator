@@ -55,6 +55,7 @@ describe('Phase 6C Grok & Cursor CLI adapters', () => {
     expect(readonlySpec.args).toContain('default')
     expect(readonlySpec.args).not.toContain('--add-dir')
     expect(readonlySpec.args).not.toContain('D:\\tmp\\main-repo')
+    expect(readonlySpec.args).toContain('--include-partial-messages')
     expect(readonlySpec.args).toContain('--reasoning-effort')
     expect(readonlySpec.args).toContain('xhigh')
     expect(readonlySpec.args).not.toContain('--always-approve')
@@ -198,6 +199,29 @@ describe('Phase 6C Grok & Cursor CLI adapters', () => {
       sessionId: 'sid-1',
       assistantText: '收到中文'
     })
+    const partialChunk = parseCursorStyleStreamJsonLine(
+      'Grok',
+      'stdout',
+      JSON.stringify({
+        type: 'assistant',
+        timestamp_ms: 10,
+        message: { content: [{ type: 'text', text: ' bubble' }] }
+      })
+    )
+    expect(partialChunk?.assistantPartial).toBe(true)
+    expect(partialChunk?.assistantText).toBe(' bubble')
+    const wholeChunk = parseCursorStyleStreamJsonLine(
+      'Grok',
+      'stdout',
+      JSON.stringify({
+        type: 'assistant',
+        timestamp_ms: 11,
+        model_call_id: 'call_1',
+        message: { content: [{ type: 'text', text: '先看' }] }
+      })
+    )
+    expect(wholeChunk?.assistantPartial).toBeUndefined()
+    expect(wholeChunk?.assistantText).toBe('先看')
 
     const resultParsed = parseCursorStyleStreamJsonLine(
       'Cursor',

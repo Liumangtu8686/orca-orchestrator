@@ -1,3 +1,4 @@
+import { isAssistantPartialEvent } from '../../../../shared/workflow/assistant-stream-fold'
 import type { CliAdapter, CliAdapterParsedLine } from './cli-adapter-types'
 import { MAX_WINDOWS_INLINE_PROMPT_CHARS, normalizeExtraReadonlyDirs } from './cli-builtin-adapters'
 
@@ -11,6 +12,8 @@ type CursorStyleStreamEvent = {
   type?: string
   subtype?: string
   session_id?: string
+  timestamp_ms?: number
+  model_call_id?: string
   is_error?: boolean
   result?: unknown
   error?: unknown
@@ -132,10 +135,12 @@ export function parseCursorStyleStreamJsonLine(
         const text =
           extractMessageText(evt.message?.content) ||
           (typeof evt.message?.text === 'string' ? evt.message.text : '')
+        const partial = isAssistantPartialEvent(evt)
         return {
           isProtocolEvent: true,
           ...(sessionId ? { sessionId } : {}),
-          ...(text.trim() ? { assistantText: text } : {})
+          ...(text.length > 0 ? { assistantText: text } : {}),
+          ...(partial && text.length > 0 ? { assistantPartial: true } : {})
         }
       }
 
@@ -212,7 +217,7 @@ export function createGrokAdapter(): CliAdapter {
       const isReadonly = Boolean(
         req.plannerMode || req.workspacePolicy === 'readonly_base' || req.workspacePolicy === 'none'
       )
-      const args = ['-p', '--output-format', 'stream-json']
+      const args = ['-p', '--output-format', 'stream-json', '--include-partial-messages']
       if (req.cwd) {
         args.push('--cwd', req.cwd)
       }

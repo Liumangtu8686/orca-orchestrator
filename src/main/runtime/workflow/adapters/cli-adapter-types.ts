@@ -87,6 +87,8 @@ export type CliExecutionHandle = {
 export type CliAdapterParsedLine = {
   isProtocolEvent?: boolean
   assistantText?: string
+  /** Incremental assistant chunk. A later whole message replaces these deltas. */
+  assistantPartial?: boolean
   fallbackAssistantText?: string
   protocolError?: string
   deniedActions?: string[]

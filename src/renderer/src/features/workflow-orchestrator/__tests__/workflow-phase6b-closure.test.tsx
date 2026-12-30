@@ -133,8 +133,13 @@ function setupTransport(initialBlueprints: WorkflowBlueprint[]): {
   const setPlannerCalls: unknown[] = []
   const transport: WorkflowRpcTransport = {
     call: vi.fn(async (method: string, params: unknown) => {
-      if (method === 'workflow.blueprint.group.list') {
+      if (method === 'workflow.blueprint.group.list' || method === 'workflow.blueprintGroup.list') {
         return { groups: GROUPS }
+      }
+      if (method === 'workflow.blueprint.delete') {
+        const id = (params as { blueprintId: string }).blueprintId
+        bps = bps.filter((item) => item.blueprintId !== id)
+        return { ok: true, data: {} }
       }
       if (method === 'workflow.blueprint.list') {
         return { blueprints: bps }
@@ -369,5 +374,71 @@ describe('Phase 6B closure fixes', () => {
         block: 'nearest'
       })
     })
+    expect(screen.getByTestId('blueprint-canvas-fit-btn').textContent).toContain('自适应画布')
+    expect(screen.getByTestId('blueprint-canvas-zoom').textContent).toContain('%')
+  })
+
+  it('renames in place, moves by submenu or drop, and confirms delete without blanking the canvas', async () => {
+    const keep = makeBp({
+      blueprintId: 'bp_keep',
+      name: '保留的模式',
+      groupId: 'group_dev'
+    })
+    const moving = makeBp({
+      blueprintId: 'bp_move',
+      name: '待整理模式',
+      groupId: UNGROUPED_BLUEPRINT_GROUP_ID
+    })
+    setupTransport([keep, moving])
+    useWorkflowOrchestratorStore.setState({
+      workbenchMode: 'orchestrate',
+      blueprintGroups: GROUPS,
+      blueprints: [keep, moving],
+      selectedBlueprintId: moving.blueprintId,
+      clis: CLIS
+    })
+    render(
+      <TooltipProvider>
+        <BlueprintSidebar />
+        <BlueprintWorkspaceStage />
+      </TooltipProvider>
+    )
+
+    fireEvent.doubleClick(screen.getByTestId('blueprint-item-bp_move'))
+    const input = screen.getByTestId('blueprint-rename-input-bp_move')
+    fireEvent.change(input, { target: { value: '整理后的模式' } })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+    await waitFor(() => {
+      expect(screen.getByTestId('blueprint-title-display').textContent).toBe('整理后的模式')
+    })
+
+    fireEvent.click(screen.getByTestId('blueprint-item-menu-btn-bp_move'))
+    fireEvent.click(screen.getByTestId('blueprint-menu-move-bp_move'))
+    fireEvent.click(screen.getByTestId('blueprint-move-group-bp_move-group_dev'))
+    await waitFor(() => {
+      expect((screen.getByTestId('blueprint-group-select') as HTMLSelectElement).value).toBe(
+        'group_dev'
+      )
+    })
+    expect(screen.getByTestId('blueprint-group-drop-group_dev').textContent).toContain('(2)')
+
+    fireEvent.dragStart(screen.getByTestId('blueprint-item-bp_keep'))
+    fireEvent.drop(screen.getByTestId(`blueprint-group-drop-${UNGROUPED_BLUEPRINT_GROUP_ID}`))
+    await waitFor(() => {
+      const moved = useWorkflowOrchestratorStore
+        .getState()
+        .blueprints.find((item) => item.blueprintId === 'bp_keep')
+      expect(moved?.groupId).toBe(UNGROUPED_BLUEPRINT_GROUP_ID)
+    })
+
+    fireEvent.click(screen.getByTestId('blueprint-item-menu-btn-bp_move'))
+    fireEvent.click(screen.getByTestId('blueprint-menu-delete-bp_move'))
+    expect(screen.getByTestId('blueprint-delete-confirm-bp_move').textContent).toContain('确认删除')
+    fireEvent.click(screen.getByTestId('blueprint-delete-confirm-bp_move'))
+    await waitFor(() => {
+      expect(screen.getByTestId('blueprint-title-display').textContent).not.toBe('整理后的模式')
+    })
+    expect(screen.getByTestId('blueprint-workspace-stage')).toBeTruthy()
+    expect(screen.queryByText('整理后的模式')).toBeNull()
   })
 })

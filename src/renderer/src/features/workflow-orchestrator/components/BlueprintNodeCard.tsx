@@ -1,14 +1,26 @@
-import React, { useState } from 'react'
+import React from 'react'
 import {
   foldLiveStreamText,
   isLiveAttemptStatus,
   liveRoundLabel,
   resolveAttemptDurationMs
 } from '../../../../../shared/workflow/blueprint-live-attempt'
-import { Check, Code2, Lock, ShieldAlert, Terminal, Trash2, Users } from 'lucide-react'
+import {
+  stripCliStartupNoise,
+  stripCliStartupNoiseChunks
+} from '../../../../../shared/workflow/cli-startup-noise'
+import { Code2, Lock, Plug, ShieldAlert, Terminal, Trash2, Users } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { formatFriendlyWorkflowError } from '../../../../../shared/workflow/workflow-error-copy'
 import { extractFinalConclusionPreview } from '../../../../../shared/workflow/workflow-output-sanitizer'
+import {
+  extractVerdict,
+  highSignalSummary,
+  nodeExecutorChip,
+  nodeRoleLabel,
+  projectNodeArtifacts,
+  summarizeArtifactCapsules
+} from '../../../../../shared/workflow/typed-artifacts'
 import type {
   BlueprintNode,
   BlueprintRuntimeState,
@@ -17,7 +29,7 @@ import type {
   WorkflowNodeDetailResult
 } from '../../../../../shared/workflow/workflow-types'
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
-import { cliDisplayName, effortShortLabelZh, formatDurationMs } from './status-helpers'
+import { cliDisplayName, formatDurationMs } from './status-helpers'
 import { useLiveClock } from './use-live-clock'
 
 const EMPTY_CHUNKS: readonly string[] = []
@@ -69,19 +81,6 @@ function resolveCardStatusMeta(
   return { label: '待执行', tone: 'idle' }
 }
 
-function formatNodeSubtitle(node: BlueprintNode): string {
-  if (node.nodeKind === 'shell') {
-    return '本地脚本'
-  }
-  if (node.nodeKind === 'human_gate') {
-    return '人工门禁'
-  }
-  const tool = cliDisplayName(node.cliId)
-  const model = node.model ? ` · ${node.model}` : ''
-  const eff = effortShortLabelZh(node.effort)
-  return `${tool}${model}${eff ? ` · ${eff}` : ''}`
-}
-
 function formatEditDutySummary(node: BlueprintNode): string {
   if (node.nodeKind === 'human_gate') {
     return node.instructions?.trim() || '人工复核结果，决定放行或附意见退回'
@@ -105,14 +104,11 @@ export function BlueprintNodeCard({
   detail,
   blueprintState,
   selected,
-  gateBusy,
   canDelete = false,
   onSelect,
   onDelete,
-  onDecideGate,
   liveChunks = EMPTY_CHUNKS
 }: BlueprintNodeCardProps): React.JSX.Element {
-  const [comment, setComment] = useState('')
   const isEditMode = viewMode === 'edit'
   const statusMeta = !isEditMode ? resolveCardStatusMeta(node, runtime, blueprintState) : null
   const isWaitingGate =
@@ -121,10 +117,6 @@ export function BlueprintNodeCard({
     runtime.approvalPhase === null
   const breaker = blueprintState?.circuitBreaker
   const isBreakerOnNode = Boolean(!isEditMode && breaker && breaker.nodeId === node.nodeId)
-  const teardownBlocked = Boolean(breaker?.reason.startsWith('Process teardown'))
-  const transitioning = Boolean(blueprintState?.transitioning)
-  const canReject = Boolean(node.rejectPolicy) && !isBreakerOnNode
-
   const liveAttempt = Boolean(runtime && isLiveAttemptStatus(runtime.status))
   const nowMs = useLiveClock(liveAttempt)
   const latestAttempt = !isEditMode
@@ -137,7 +129,7 @@ export function BlueprintNodeCard({
     node.cliId !== 'custom' &&
     clis?.some((c) => c.id === node.cliId && !c.installed)
   )
-  const liveText = liveAttempt ? foldLiveStreamText(liveChunks) : ''
+  const liveText = liveAttempt ? foldLiveStreamText(stripCliStartupNoiseChunks(liveChunks)) : ''
   const rawSummary = !isEditMode
     ? runtime?.status === 'Error'
       ? node.nodeKind === 'ai'
@@ -150,7 +142,7 @@ export function BlueprintNodeCard({
         ? liveText
         : (detail?.manifest?.summary ?? latestAttempt?.summary ?? '')
     : ''
-  const runPreview = extractFinalConclusionPreview(rawSummary, 84)
+  const runPreview = extractFinalConclusionPreview(stripCliStartupNoise(rawSummary), 84)
   const dutyPreview = isEditMode
     ? formatEditDutySummary(node)
     : runPreview ||
@@ -161,6 +153,23 @@ export function BlueprintNodeCard({
           : node.nodeKind === 'shell'
             ? node.command
             : '等待上游阶段完成')
+  const role = nodeRoleLabel(node)
+  const executorChip = nodeExecutorChip(node)
+  const verdict = !isEditMode ? extractVerdict(rawSummary) : null
+  const summaryText = highSignalSummary(dutyPreview)
+  const capsules = isEditMode
+    ? []
+    : summarizeArtifactCapsules(
+        projectNodeArtifacts({
+          nodeId: node.nodeId,
+          nodeTitle: node.title,
+          nodeKind: node.nodeKind,
+          summary: stripCliStartupNoise(rawSummary),
+          diffContent: detail?.diff?.content,
+          changedFiles: detail?.manifest?.changedFiles,
+          artifacts: detail?.manifest?.artifacts ?? latestAttempt?.artifacts ?? []
+        })
+      )
 
   const durationMs =
     !isEditMode && runtime
@@ -224,10 +233,12 @@ export function BlueprintNodeCard({
       {/* Row 1: Icon + Title + (Edit: hover delete | Run: status pill) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          {node.nodeKind === 'shell' ? (
+          {role === '本地脚本' ? (
             <Terminal size={13} className="shrink-0 text-[#A1A1AA]" aria-hidden />
-          ) : node.nodeKind === 'human_gate' ? (
+          ) : role === '人工门禁' ? (
             <Users size={13} className="shrink-0 text-[#F59E0B]" aria-hidden />
+          ) : role === 'MCP' ? (
+            <Plug size={13} className="shrink-0 text-[#A78BFA]" aria-hidden />
           ) : (
             <Code2 size={13} className="shrink-0 text-[#38BDF8]" aria-hidden />
           )}
@@ -289,8 +300,11 @@ export function BlueprintNodeCard({
       {/* Row 2: Role / Model Tag + Optional Readonly / Duration */}
       <div className="flex items-center justify-between gap-2 text-[11px] text-[#A1A1AA]">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate rounded bg-white/[0.05] px-1.5 py-0.5 text-[10.5px]">
-            {formatNodeSubtitle(node)}
+          <span
+            data-testid={`blueprint-node-role-${node.nodeId}`}
+            className="truncate rounded bg-white/[0.05] px-1.5 py-0.5 text-[10.5px]"
+          >
+            {executorChip}
           </span>
           {node.nodeKind === 'ai' && node.readonly ? (
             <span
@@ -318,57 +332,60 @@ export function BlueprintNodeCard({
 
       {/* Row 3: Concise 1-line Duty/Result OR Live Human Gate Controls */}
       {isWaitingGate ? (
-        <div
-          className="mt-1 flex flex-col gap-1.5 border-t border-white/[0.08] pt-2"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="line-clamp-2 text-[11px] text-[#E4E4E7]">
-            {isBreakerOnNode ? (
-              <span className="inline-flex items-center gap-1 text-[#FCD34D]">
-                <ShieldAlert size={12} className="shrink-0" aria-hidden />
-                <span>已达退回上限，请确认放行或停止重来</span>
-              </span>
-            ) : node.nodeKind === 'human_gate' && node.instructions ? (
-              node.instructions
-            ) : (
-              '前置步骤已完成，请复核并决定是否放行'
-            )}
-          </div>
-          <input
-            type="text"
-            data-testid={`gate-comment-input-${node.nodeId}`}
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder="驳回意见（放行可留空）…"
-            className="h-7 w-full rounded-md border border-white/[0.1] bg-[#0B0B0D] px-2 text-[11px] text-[#F4F4F5] placeholder:text-[#52525B] focus:border-[#F59E0B]/60 focus:outline-none"
-          />
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={gateBusy || transitioning || teardownBlocked}
-              data-testid={`gate-approve-btn-${node.nodeId}`}
-              onClick={() => onDecideGate('approve', comment)}
-              className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-md bg-[#10B981] px-2 text-[11px] font-semibold text-[#052E20] transition-colors hover:bg-[#34D399] disabled:opacity-40"
-            >
-              <Check size={12} aria-hidden />
-              <span>放行推进</span>
-            </button>
-            {canReject ? (
-              <button
-                type="button"
-                disabled={gateBusy || transitioning}
-                data-testid={`gate-reject-btn-${node.nodeId}`}
-                onClick={() => onDecideGate('reject', comment)}
-                className="inline-flex h-7 items-center justify-center rounded-md border border-[#EF4444]/40 bg-[#EF4444]/15 px-3 text-[11px] font-medium text-[#FCA5A5] transition-colors hover:bg-[#EF4444]/25 disabled:opacity-40"
-              >
-                驳回
-              </button>
-            ) : null}
-          </div>
+        <div className="line-clamp-2 text-[11px] text-[#E4E4E7]">
+          {isBreakerOnNode ? (
+            <span className="inline-flex items-center gap-1 text-[#FCD34D]">
+              <ShieldAlert size={12} className="shrink-0" aria-hidden />
+              <span>已达退回上限，请在底部悬浮条确认放行或停止重来</span>
+            </span>
+          ) : node.nodeKind === 'human_gate' && node.instructions ? (
+            node.instructions
+          ) : (
+            '前置步骤已完成，请在底部悬浮条复核并放行'
+          )}
         </div>
       ) : (
-        <div className="truncate text-[11.5px] leading-snug text-[#8A8A93]" title={dutyPreview}>
-          {dutyPreview}
+        <div className="flex min-h-0 flex-col gap-1">
+          {capsules.length > 0 ? (
+            <div
+              data-testid={`blueprint-node-capsules-${node.nodeId}`}
+              className="flex flex-wrap items-center gap-1"
+            >
+              {capsules.map((capsule) => (
+                <span
+                  key={capsule.kind}
+                  className="inline-flex items-center gap-1 rounded-full bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-[#D4D4D8]"
+                >
+                  {capsule.thumbPath ? (
+                    <img
+                      src={capsule.thumbPath}
+                      alt=""
+                      className="h-3.5 w-3.5 rounded-sm object-cover"
+                    />
+                  ) : null}
+                  {capsule.label}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {verdict ? (
+            <span
+              data-testid={`blueprint-verdict-badge-${node.nodeId}`}
+              className={
+                verdict === 'PASS'
+                  ? 'w-fit rounded-full bg-[#10B981]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#34D399]'
+                  : 'w-fit rounded-full bg-[#EF4444]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCA5A5]'
+              }
+            >
+              VERDICT: {verdict}
+            </span>
+          ) : null}
+          <div
+            className="line-clamp-2 text-[11.5px] leading-snug text-[#8A8A93]"
+            title={summaryText}
+          >
+            {summaryText}
+          </div>
         </div>
       )}
     </div>

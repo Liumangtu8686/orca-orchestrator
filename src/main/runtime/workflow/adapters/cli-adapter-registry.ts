@@ -1,8 +1,13 @@
 import type { ChildProcess } from 'node:child_process'
-import { spawnProcess } from '@orca/process-host'
+
 import type { ProcessSpec } from '@orca/process-host/process-spec'
 import type { WorkflowCliId } from '../../../../shared/workflow/workflow-types'
 import { resolveModelContextWindow } from '../../../../shared/workflow/cli-context-limits'
+import {
+  isCliStartupNoiseLine,
+  stripCliStartupNoise
+} from '../../../../shared/workflow/cli-startup-noise'
+import { createStreamFold } from '../../../../shared/workflow/assistant-stream-fold'
 import {
   buildBoundedSummaryPreservingTail,
   cleanStructuredStreamText,
@@ -23,7 +28,7 @@ import {
   TAIL_LIMIT_CHARS,
   appendTail,
   emitLogText,
-  getCachedWindowsJobCtor,
+  spawnContainedChild,
   isStructuredProtocolJsonObject,
   killTreeFallback,
   readWindowsProxyEnv,
@@ -31,6 +36,7 @@ import {
   stepMarkdownFence,
   type WindowsJobLike
 } from './cli-process-helpers'
+import { emitViewerChannel } from './cli-viewer-channel'
 import { createShellAdapter } from './cli-shell-adapter'
 
 export { MAX_LOG_CHUNK_BYTES }
@@ -138,23 +144,10 @@ function launchContainedProcess(
     ...(process.platform !== 'win32' ? { detached: true } : {})
   }
 
-  const cachedJobCtor = getCachedWindowsJobCtor()
-  if (process.platform === 'win32' && cachedJobCtor) {
-    try {
-      job = cachedJobCtor.create()
-      if (job) {
-        child = job.spawnContained(processSpec)
-        containment = job.assignedBeforeRun ? 'windows_job' : 'best_effort'
-      } else {
-        child = spawnProcess(processSpec)
-      }
-    } catch {
-      job = null
-      child = spawnProcess(processSpec)
-    }
-  } else {
-    child = spawnProcess(processSpec)
-  }
+  const spawnedProcess = spawnContainedChild(processSpec)
+  job = spawnedProcess.job
+  child = spawnedProcess.child
+  containment = spawnedProcess.containment
 
   let resolveSpawned!: (ok: boolean) => void
   const spawned = new Promise<boolean>((r) => {
@@ -194,9 +187,8 @@ function launchContainedProcess(
 
   let rawStdoutTail = ''
   let rawStderrTail = ''
-  const orderedSegments: string[] = []
+  const streamFold = createStreamFold()
   let pendingPlainLines: string[] = []
-  let lastEventText: string | null = null
   let fallbackAssistantText: string | null = null
   let protocolError: string | null = null
   let hadResultEventWithEmptyText = false
@@ -214,10 +206,10 @@ function launchContainedProcess(
 
   const flushPlainLines = (): void => {
     const joined = pendingPlainLines.join('\n').trim()
-    if (joined) {
-      orderedSegments.push(joined)
-    }
     pendingPlainLines = []
+    if (joined) {
+      streamFold.pushPlain(joined)
+    }
   }
 
   const updateFenceState = (trimmedLine: string): boolean => {
@@ -232,6 +224,7 @@ function launchContainedProcess(
     parsed: ReturnType<NonNullable<CliAdapter['parseLine']>> | undefined
   ): void => {
     if (parsed) {
+      emitViewerChannel(req.onLogChunk, rawLine)
       if (parsed.sessionId) {
         capturedSessionId = parsed.sessionId
       }
@@ -246,18 +239,10 @@ function launchContainedProcess(
         }
       }
       if (parsed.assistantText) {
-        const trimmedMsg = parsed.assistantText.trim()
-        if (trimmedMsg && trimmedMsg !== lastEventText) {
-          flushPlainLines()
-          if (lastEventText && trimmedMsg.startsWith(lastEventText) && orderedSegments.length > 0) {
-            orderedSegments[orderedSegments.length - 1] = trimmedMsg
-          } else {
-            orderedSegments.push(trimmedMsg)
-          }
-          lastEventText = trimmedMsg
-          if (adapter.supportsStructuredStream && stream === 'stdout') {
-            emitLogText(req.onLogChunk, 'stdout', parsed.assistantText)
-          }
+        flushPlainLines()
+        streamFold.pushAssistant(parsed.assistantText, Boolean(parsed.assistantPartial))
+        if (adapter.supportsStructuredStream && stream === 'stdout') {
+          emitLogText(req.onLogChunk, 'stdout', parsed.assistantText)
         }
       }
       if (parsed.fallbackAssistantText?.trim()) {
@@ -300,6 +285,9 @@ function launchContainedProcess(
     if (stream !== 'stdout' || !adapter.supportsStructuredStream) {
       return
     }
+    if (isCliStartupNoiseLine(rawLine)) {
+      return
+    }
     const trimmed = rawLine.trim()
     if (updateFenceState(trimmed) || activeFence) {
       pendingPlainLines.push(rawLine)
@@ -313,6 +301,7 @@ function launchContainedProcess(
     }
     if (isStructuredProtocolJsonObject(trimmed)) {
       structuredProtocolSeen = true
+      emitViewerChannel(req.onLogChunk, trimmed)
       return
     }
     if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
@@ -389,7 +378,10 @@ function launchContainedProcess(
       rawStderrTail = appendTail(rawStderrTail, chunk, tailLimitChars)
     }
     if (!adapter.supportsStructuredStream || stream === 'stderr') {
-      emitLogText(req.onLogChunk, stream, chunk)
+      const visible = stream === 'stderr' ? stripCliStartupNoise(chunk) : chunk
+      if (visible) {
+        emitLogText(req.onLogChunk, stream, visible)
+      }
     }
     bufferRef.text += chunk
     const lines = bufferRef.text.split(/\r?\n/)
@@ -458,11 +450,7 @@ function launchContainedProcess(
           effectiveExitCode = 1
         }
       }
-      const streamCombined = (
-        orderedSegments.join('\n\n').trim() ||
-        fallbackAssistantText ||
-        ''
-      ).trim()
+      const streamCombined = (streamFold.text() || fallbackAssistantText || '').trim()
       let rawAssistant: string
       if (adapter.supportsStructuredStream) {
         if (streamCombined) {

@@ -20,6 +20,7 @@ export type BlueprintInput = {
 export type BlueprintRejectPolicy = { targetNodeId: string; maxLoops: number }
 type BlueprintNodeBase = {
   expectedArtifacts?: ExpectedArtifactSpec[]
+  expectedInputs?: string[]
   nodeId: string
   title: string
   rejectPolicy?: BlueprintRejectPolicy | null
@@ -98,6 +99,12 @@ export type BlueprintNodeAttempt = {
   outputTokens: number | null
   createdAt: string
 }
+export type BlueprintOutputPromotion = {
+  targetDir: string
+  copied: string[]
+  conflicts: string[]
+  copiedCount: number
+}
 export type BlueprintRuntimeState = {
   transitioning: boolean
   blueprintId: string
@@ -113,6 +120,7 @@ export type BlueprintRuntimeState = {
   circuitBreaker: BlueprintCircuitBreaker | null
   gateDecisions: BlueprintGateDecision[]
   attempts: BlueprintNodeAttempt[]
+  outputPromotion?: BlueprintOutputPromotion
 }
 export type WorkflowBlueprintRunParams = {
   blueprintId: string
